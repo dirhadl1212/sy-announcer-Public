@@ -26,17 +26,17 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#F6F7F4"))
         }
         col.addView(TextView(this).apply {
-            text = "안내방송 전화 도우미"; textSize = 22f; setTextColor(Color.parseColor("#1D2733")); setTypeface(typeface, Typeface.BOLD)
+            text = "안내방송 전화·문자 도우미"; textSize = 22f; setTextColor(Color.parseColor("#1D2733")); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(TextView(this).apply {
-            text = "안내방송 앱의 📞 전화 버튼(휴대폰·태블릿·PC)을 누르면 이 휴대폰에서 바로 전화를 겁니다.\n전화 권한만 허용해 두면, 이 앱은 따로 열 필요가 없습니다."
+            text = "안내방송 앱의 📞 전화·완료 문자 버튼(휴대폰·태블릿·PC)을 누르면 이 휴대폰에서 바로 전화를 걸고 문자를 보냅니다.\n권한만 허용해 두면, 이 앱은 따로 열 필요가 없습니다."
             textSize = 15f; setTextColor(Color.parseColor("#5B6773")); setPadding(0, dp(10f), 0, dp(20f))
         })
         status = TextView(this).apply { textSize = 17f; setTypeface(typeface, Typeface.BOLD) }
         col.addView(status)
         btn = Button(this).apply {
-            text = "전화 권한 허용"; isAllCaps = false; textSize = 16f
-            setOnClickListener { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 1) }
+            text = "전화·문자 권한 허용"; isAllCaps = false; textSize = 16f
+            setOnClickListener { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 1) }
         }
         col.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(16f) })
         col.addView(TextView(this).apply {
@@ -57,8 +57,9 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val ok = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        status.text = if (ok) "✓ 준비 완료 — 원터치 전화 사용 가능" else "✕ 전화 권한이 필요합니다"
+        val ok = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        status.text = if (ok) "✓ 준비 완료 — 원터치 전화·문자 사용 가능" else "✕ 전화·문자 권한이 필요합니다"
         status.setTextColor(Color.parseColor(if (ok) "#1F7A4D" else "#B3261E"))
         btn.visibility = if (ok) android.view.View.GONE else android.view.View.VISIBLE
     }

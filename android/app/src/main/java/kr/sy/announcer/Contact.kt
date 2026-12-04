@@ -19,7 +19,8 @@ import kotlin.concurrent.thread
 /**
  * 고객 전화 걸기 / 완료 문자 보내기. 전화·문자는 항상 사장님 휴대폰에서 나감.
  *
- *  - 휴대폰에서 누르면: '전화 도우미' 앱이 바로 전화를 검 (없으면 번호가 입력된 전화 화면)
+ *  - 휴대폰에서 누르면: '전화 도우미' 앱이 바로 전화를 걸고 / 완료 문자를 바로 보냄
+ *    (도우미가 없으면 번호가 입력된 전화 화면 / 문구가 채워진 문자 화면)
  *  - 태블릿·PC에서 누르면: 태블릿이 요청을 보관 → 휴대폰이 태블릿에 계속 물어보다가 받아 감 → 바로 전화
  *
  * 삼성 보안이 '접근성 + 직접 전화 발신'이 한 앱에 같이 있으면 보이스피싱 앱으로 보고 설치를 막기 때문에
@@ -29,12 +30,25 @@ object Contact {
     private const val CH = "call"
     const val HELPER_PKG = "kr.sy.announcer.caller"
     private const val HELPER_ACTION = "kr.sy.announcer.caller.CALL"
+    private const val HELPER_SMS = "kr.sy.announcer.caller.SMS"
+    private val recentSms = HashMap<String, Long>()
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
     fun isPhone(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
 
     fun helperInstalled(ctx: Context) = try {
         ctx.packageManager.getPackageInfo(HELPER_PKG, 0); true
+    } catch (_: Exception) { false }
+
+    /** 도우미가 안내방송 앱보다 옛 버전인지 (둘은 항상 같은 번호로 함께 빌드됨) */
+    @Suppress("DEPRECATION")
+    fun helperOutdated(ctx: Context): Boolean = try {
+        val pm = ctx.packageManager
+        val h = pm.getPackageInfo(HELPER_PKG, 0)
+        val me = pm.getPackageInfo(ctx.packageName, 0)
+        val hc = if (android.os.Build.VERSION.SDK_INT >= 28) h.longVersionCode else h.versionCode.toLong()
+        val mc = if (android.os.Build.VERSION.SDK_INT >= 28) me.longVersionCode else me.versionCode.toLong()
+        hc < mc
     } catch (_: Exception) { false }
 
     private fun dialIntent(phone: String): Intent =
@@ -71,7 +85,7 @@ object Contact {
     }
 
     private fun result(action: String, status: Int) = when (status) {
-        200 -> if (action == "call") "휴대폰에서 전화를 겁니다." else "휴대폰에 '완료 문자' 알림을 보냈습니다."
+        200 -> if (action == "call") "휴대폰에서 전화를 겁니다." else "휴대폰에서 완료 문자를 보냅니다."
         403 -> "연결 코드가 맞지 않습니다."
         409 -> "휴대폰이 연결되어 있지 않습니다. 휴대폰 앱이 켜져 있고 같은 와이파이인지 확인하세요."
         else -> "태블릿에 연결하지 못했습니다."
@@ -168,6 +182,27 @@ object Contact {
 
     private fun openSms(ctx: Context, plate: String, phone: String, pressedHere: Boolean) {
         val text = Prefs(ctx).smsTemplate.replace("{차번호}", Plates.pretty(plate)).trim()
+        if (helperInstalled(ctx)) {
+            // 같은 고객에게 10분 안에 두 번 보내지 않음 (실수로 여러 번 눌러도 안전)
+            val key = "$plate/$phone"
+            val now = System.currentTimeMillis()
+            synchronized(recentSms) {
+                val last = recentSms[key]
+                if (last != null && now - last < 10 * 60 * 1000L) {
+                    Status.post("${Phones.pretty(phone)} 에는 10분 안에 이미 완료 문자를 보냈습니다.", false)
+                    return
+                }
+                recentSms[key] = now
+            }
+            ctx.sendBroadcast(
+                Intent(HELPER_SMS).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("text", text)
+                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                "kr.sy.announcer.permission.CALL"
+            )
+            val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
+            Status.post("$t  ${Phones.pretty(phone)} 완료 문자 보냄", false)
+            return
+        }
         val intent = smsIntent(phone, text)
         if (pressedHere) {
             try { ctx.startActivity(intent); Status.post("문자 화면을 열었습니다. 보내기를 누르세요.", false); return }

@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
 
     <!-- 같은 서명의 안내방송 앱만 전화 요청을 보낼 수 있음 -->
     <permission android:name="kr.sy.announcer.permission.CALL" android:protectionLevel="signature" />
@@ -28,6 +29,7 @@
             android:permission="kr.sy.announcer.permission.CALL">
             <intent-filter>
                 <action android:name="kr.sy.announcer.caller.CALL" />
+                <action android:name="kr.sy.announcer.caller.SMS" />
             </intent-filter>
         </receiver>
     </application>

@@ -205,7 +205,7 @@ class MainActivity : Activity() {
         col.addView(small("카호스 화면에서 차번호와 함께 고객 전화번호를 찾아 플로팅 창에 보여 줍니다. 어느 기기에서 눌러도 전화와 문자는 사장님 휴대폰에서 나갑니다."))
         linkView = small("")
         col.addView(linkView, lp(top = 6f))
-        helperBtn = action("전화 도우미 설치") {
+        helperBtn = action("전화·문자 도우미 설치") {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/dirhadl1212/sy-announcer-Public/releases/latest/download/sy-caller.apk")))
         }
         col.addView(helperBtn, lp(top = 6f, h = 44f))
@@ -299,7 +299,9 @@ class MainActivity : Activity() {
 
         linkView.text = when {
             Contact.isPhone(this) && !Contact.helperInstalled(this) ->
-                "원터치 전화를 쓰려면 '전화 도우미' 앱을 설치하세요. (없으면 번호가 입력된 전화 화면이 열림)"
+                "원터치 전화·자동 문자를 쓰려면 '전화·문자 도우미' 앱을 설치하세요. (없으면 전화·문자 화면만 열림)"
+            Contact.isPhone(this) && Contact.helperOutdated(this) ->
+                "'전화·문자 도우미'를 새 버전으로 업데이트하세요. (완료 문자 자동 발송이 들어 있음)"
             Contact.isPhone(this) && prefs.forward && prefs.forwardHost.isNotBlank() ->
                 "✓ 이 휴대폰이 전화·문자 담당입니다. 태블릿·PC에서 누르면 이 휴대폰에서 바로 전화가 걸립니다."
             Contact.isPhone(this) -> "이 휴대폰에서 누른 전화는 바로 걸립니다. 태블릿·PC에서도 쓰려면 위 '방송 스피커'를 '태블릿으로 보내기'로 설정하세요."
@@ -307,7 +309,9 @@ class MainActivity : Activity() {
             prefs.phoneSeen > 0 -> "휴대폰이 연결되어 있지 않습니다 (마지막 연결: ${java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(prefs.phoneSeen))})"
             else -> "아직 연결된 휴대폰이 없습니다. 휴대폰 앱에서 '태블릿으로 보내기'를 설정하면 자동으로 연결됩니다."
         }
-        helperBtn.visibility = if (Contact.isPhone(this) && !Contact.helperInstalled(this)) View.VISIBLE else View.GONE
+        val needHelper = Contact.isPhone(this) && (!Contact.helperInstalled(this) || Contact.helperOutdated(this))
+        helperBtn.visibility = if (needHelper) View.VISIBLE else View.GONE
+        helperBtn.text = if (Contact.helperInstalled(this)) "전화·문자 도우미 업데이트" else "전화·문자 도우미 설치"
 
         val ip = AnnounceService.localIp()
         // 휴대폰에서 '태블릿으로 보내기'를 쓰면 이 칸은 필요 없음 (헷갈리지 않게 숨김)
