@@ -14,6 +14,10 @@ object Plates {
         return FIND.findAll(text).map { it.value.replace(SPACES, "") }.toList()
     }
 
+    /** (글 속 위치, 차번호) */
+    fun findAt(text: CharSequence): List<Pair<Int, String>> =
+        FIND.findAll(text).map { it.range.first to it.value.replace(SPACES, "") }.toList()
+
     fun normalize(s: String) = s.replace(SPACES, "")
 
     fun isPlate(s: String) = FULL.matches(normalize(s))
@@ -32,5 +36,33 @@ object Plates {
         val (region, a, h, b) = m.destructured
         fun spell(d: String) = d.map { DIGIT[it - '0'] }.joinToString("")
         return (if (region.isNotEmpty()) "$region " else "") + "${spell(a)} $h, ${spell(b)}"
+    }
+}
+
+/** 전화번호 찾기 / 표시 */
+object Phones {
+    // 휴대폰(010 등)은 하이픈 없어도, 일반전화는 하이픈 있을 때만
+    private val FIND = Regex("(?<!\\d)(?:01[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|0(?:2|[3-6][1-5]|70)-\\d{3,4}-\\d{4})(?!\\d)")
+
+    fun find(text: CharSequence?): List<String> {
+        if (text.isNullOrEmpty()) return emptyList()
+        return FIND.findAll(text).map { it.value.filter(Char::isDigit) }.toList()
+    }
+
+    /** (글 속 위치, 번호) */
+    fun findAt(text: CharSequence): List<Pair<Int, String>> =
+        FIND.findAll(text).map { it.range.first to it.value.filter(Char::isDigit) }.toList()
+
+    fun isPhone(s: String) = s.length in 9..11 && s.startsWith("0") && s.all(Char::isDigit)
+
+    fun pretty(d: String?): String {
+        if (d == null) return ""
+        return when {
+            d.startsWith("02") && d.length == 9 -> "${d.take(2)}-${d.substring(2, 5)}-${d.takeLast(4)}"
+            d.startsWith("02") && d.length == 10 -> "${d.take(2)}-${d.substring(2, 6)}-${d.takeLast(4)}"
+            d.length == 10 -> "${d.take(3)}-${d.substring(3, 6)}-${d.takeLast(4)}"
+            d.length == 11 -> "${d.take(3)}-${d.substring(3, 7)}-${d.takeLast(4)}"
+            else -> d
+        }
     }
 }

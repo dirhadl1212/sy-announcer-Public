@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private lateinit var accBtn: Button
     private lateinit var notiRow: TextView
     private lateinit var notiBtn: Button
+    private lateinit var callRow: TextView
+    private lateinit var callBtn: Button
+    private lateinit var linkView: TextView
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
     private lateinit var ipView: TextView
@@ -101,6 +104,10 @@ class MainActivity : Activity() {
         row(notiRow, notiBtn)
         batRow = statusRow(); batBtn = action("설정") { askBattery() }
         row(batRow, batBtn)
+        callRow = statusRow(); callBtn = action("허용") {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 2)
+        }
+        if (Contact.isPhone(this)) row(callRow, callBtn)
 
         section("방송 스피커")
         col.addView(small("블루투스 스피커가 연결된 기기는 '이 기기', 휴대폰처럼 스피커가 없는 기기는 '태블릿으로 보내기'를 고르세요."))
@@ -192,6 +199,14 @@ class MainActivity : Activity() {
             refresh()
         }, lp(top = 6f, h = 48f))
 
+        section("고객 전화·완료 문자")
+        col.addView(small("카호스 화면에서 차번호와 함께 고객 전화번호를 찾아 플로팅 창에 보여 줍니다. 어느 기기에서 눌러도 전화와 문자는 사장님 휴대폰에서 나갑니다."))
+        linkView = small("")
+        col.addView(linkView, lp(top = 6f))
+        col.addView(label("완료 문자 문구"))
+        col.addView(edit(prefs.smsTemplate) { prefs.smsTemplate = it })
+        col.addView(small("{차번호} 자리에 차번호가 들어갑니다. 문구는 휴대폰 앱의 것이 쓰입니다."))
+
         section("최근 방송")
         logView = small(Status.last.ifEmpty { "아직 방송한 기록이 없습니다." })
         col.addView(logView)
@@ -274,6 +289,20 @@ class MainActivity : Activity() {
         val pm = getSystemService(PowerManager::class.java)
         val batOk = pm.isIgnoringBatteryOptimizations(packageName)
         mark(batRow, batOk, "절전 예외 설정됨", "절전 때문에 PC 방송이 끊길 수 있음", batBtn)
+
+        val callOk = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        mark(callRow, callOk, "전화·문자 권한 허용됨", "전화·문자 권한 없음 (고객 전화·완료 문자용)", callBtn)
+
+        linkView.text = when {
+            Contact.isPhone(this) && prefs.forward && prefs.forwardHost.isNotBlank() ->
+                "이 휴대폰이 전화·문자 담당입니다. 태블릿·PC에서 누른 전화와 문자가 이 휴대폰으로 옵니다."
+            Contact.isPhone(this) -> "이 휴대폰에서 누른 전화·문자는 바로 나갑니다. 태블릿·PC에서도 쓰려면 위 '방송 스피커'를 '태블릿으로 보내기'로 설정하세요."
+            prefs.phoneHost.isNotBlank() && System.currentTimeMillis() - prefs.phoneSeen < 5 * 60 * 1000L ->
+                "✓ 전화·문자 담당 휴대폰 연결됨 (${prefs.phoneHost})"
+            prefs.phoneHost.isNotBlank() -> "휴대폰이 잠시 연결되지 않았습니다 (마지막 연결: ${java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(prefs.phoneSeen))})"
+            else -> "아직 연결된 휴대폰이 없습니다. 휴대폰 앱에서 '태블릿으로 보내기'를 설정하면 자동으로 연결됩니다."
+        }
 
         val ip = AnnounceService.localIp()
         ipView.text = if (ip != null) "태블릿 주소  $ip\n연결 코드    ${prefs.code}"

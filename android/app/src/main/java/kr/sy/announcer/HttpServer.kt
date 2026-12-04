@@ -90,6 +90,22 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         Announcer.get(ctx).enqueue(kind, plate, "PC")
                         respond(sock, 200, JSONObject().put("ok", true))
                     }
+                    "/register" -> {
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        prefs.phoneHost = sock.inetAddress.hostAddress ?: ""
+                        prefs.phoneCode = param("myCode")
+                        prefs.phoneSeen = System.currentTimeMillis()
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
+                    "/call", "/sms" -> {
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val phone = param("phone").filter(Char::isDigit)
+                        if (!Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
+                        val plate = Plates.normalize(param("plate")).takeIf { Plates.isPlate(it) }
+                        if (path == "/sms" && plate == null) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
+                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone)
+                        respond(sock, st, JSONObject().put("ok", st == 200))
+                    }
                     "/stop" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         Announcer.get(ctx).stop()
@@ -135,7 +151,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
 
     private fun respond(sock: Socket, code: Int, json: JSONObject?) {
         val body = (json?.toString() ?: "").toByteArray(Charsets.UTF_8)
-        val reason = when (code) { 200 -> "OK"; 204 -> "No Content"; 400 -> "Bad Request"; 403 -> "Forbidden"; else -> "Not Found" }
+        val reason = when (code) { 200 -> "OK"; 204 -> "No Content"; 400 -> "Bad Request"; 403 -> "Forbidden"; 409 -> "Conflict"; else -> "Not Found" }
         val head = buildString {
             append("HTTP/1.1 $code $reason\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")

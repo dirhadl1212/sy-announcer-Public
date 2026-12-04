@@ -14,6 +14,9 @@ class PlateService : AccessibilityService() {
 
     data class Detect(val plate: String?, val candidates: List<String>, val source: String)
 
+    /** 화면에 보인 순서대로 차번호(P)와 전화번호(T) */
+    private data class Tok(val isPlate: Boolean, val v: String, val sel: Boolean)
+
     companion object {
         @Volatile var connected = false
         private val IGNORE = setOf("com.android.systemui", "com.samsung.android.honeyboard", "com.google.android.inputmethod.latin")
@@ -30,6 +33,24 @@ class PlateService : AccessibilityService() {
     var lockUntil = 0L
 
     val currentPlate: String? get() = manualPlate ?: auto.plate ?: heldPlate
+    private var toks: List<Tok> = emptyList()
+    private var phoneFor = HashMap<String, String>() // 차번호 → 마지막으로 확인된 전화번호
+
+    /** 지금 차량의 고객 전화번호: 같은 화면에서 그 차번호 바로 뒤(없으면 앞)에 나온 번호 */
+    val currentPhone: String?
+        get() {
+            val p = currentPlate ?: return null
+            val i = toks.indexOfFirst { it.isPlate && it.v == p }
+            val phones = toks.filter { !it.isPlate }.map { it.v }.distinct()
+            val found = when {
+                i >= 0 -> toks.drop(i + 1).takeWhile { !(it.isPlate && it.v != p) }.firstOrNull { !it.isPlate }?.v
+                    ?: toks.take(i).lastOrNull { !it.isPlate }?.v
+                toks.count { it.isPlate } == 0 && phones.size == 1 -> phones.first()
+                else -> null
+            } ?: toks.filter { !it.isPlate && it.sel }.map { it.v }.distinct().singleOrNull()
+            if (found != null) phoneFor[p] = found
+            return found ?: phoneFor[p]
+        }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -76,7 +97,9 @@ class PlateService : AccessibilityService() {
 
         val all = LinkedHashSet<String>()
         val sel = LinkedHashSet<String>()
-        walk(root, false, all, sel, intArrayOf(0), 0)
+        val seq = ArrayList<Tok>()
+        walk(root, false, all, sel, seq, intArrayOf(0), 0)
+        if (seq.isNotEmpty()) toks = seq
 
         if (all.isNotEmpty() && prefs.targetPkg != pkg) {
             // 차번호가 처음 보인 앱(카호스)을 기억해 그 앱에서만 창을 띄움
@@ -107,7 +130,7 @@ class PlateService : AccessibilityService() {
 
     private fun walk(
         n: AccessibilityNodeInfo, inSel: Boolean,
-        all: MutableSet<String>, sel: MutableSet<String>, count: IntArray, depth: Int
+        all: MutableSet<String>, sel: MutableSet<String>, seq: MutableList<Tok>, count: IntArray, depth: Int
     ) {
         if (count[0]++ > 4000 || depth > 80) return
         if (!n.isVisibleToUser) return
@@ -117,10 +140,14 @@ class PlateService : AccessibilityService() {
             val ps = Plates.find(t)
             all.addAll(ps)
             if (s) sel.addAll(ps)
+            // 차번호와 전화번호를 글 안에 나온 순서대로 기록
+            val marks = Plates.findAt(t).map { it.first to Tok(true, it.second, s) } +
+                Phones.findAt(t).map { it.first to Tok(false, it.second, s) }
+            seq.addAll(marks.sortedBy { it.first }.map { it.second })
         }
         for (i in 0 until n.childCount) {
             val c = try { n.getChild(i) } catch (_: Exception) { null } ?: continue
-            walk(c, s, all, sel, count, depth + 1)
+            walk(c, s, all, sel, seq, count, depth + 1)
         }
     }
 
@@ -134,7 +161,18 @@ class PlateService : AccessibilityService() {
             auto.source == "many" -> "차량이 여러 대 보입니다. 방송할 차량을 누르세요."
             else -> "화면에서 차번호를 찾지 못했습니다."
         }
-        overlay?.update(p, src, auto.candidates, manualPlate != null)
+        overlay?.update(p, src, auto.candidates, manualPlate != null, currentPhone)
+    }
+
+    fun callCustomer() {
+        val ph = currentPhone ?: return Status.post("이 차량의 전화번호를 찾지 못했습니다.", false)
+        Contact.call(this, currentPlate, ph)
+    }
+
+    fun smsCustomer() {
+        val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
+        val ph = currentPhone ?: return Status.post("이 차량의 전화번호를 찾지 못했습니다.", false)
+        Contact.sms(this, p, ph)
     }
 
     /** 플로팅 창 버튼에서 호출 */

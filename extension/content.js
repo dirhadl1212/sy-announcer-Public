@@ -30,6 +30,64 @@
 
   const norm = (s) => s.replace(/\s+/g, '');
   const uniq = (a) => [...new Set(a)];
+  // 휴대폰(010 등)은 하이픈 없어도, 일반전화는 하이픈 있을 때만
+  const PHONE_RE = /(?<!\d)(?:01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}|0(?:2|[3-6][1-5]|70)-\d{3,4}-\d{4})(?!\d)/g;
+  const digits = (s) => String(s || '').replace(/\D/g, '');
+  function prettyPhone(d) {
+    if (!d) return '';
+    if (d.startsWith('02')) return d.length === 9 ? `02-${d.slice(2, 5)}-${d.slice(5)}` : `02-${d.slice(2, 6)}-${d.slice(6)}`;
+    return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+  }
+  // 글에 나온 순서대로 차번호(P)·전화번호(T)
+  function tokens(text) {
+    const out = [];
+    for (const m of (text || '').matchAll(PLATE_RE)) out.push({ i: m.index, p: true, v: norm(m[0]) });
+    for (const m of (text || '').matchAll(PHONE_RE)) out.push({ i: m.index, p: false, v: digits(m[0]) });
+    return out.sort((a, b) => a.i - b.i);
+  }
+  const phoneFor = {};
+  /** 이 차량 고객 전화번호: 같은 화면에서 그 차번호 바로 뒤(없으면 앞)에 나온 번호 */
+  function detectPhone(plate) {
+    if (!plate) return null;
+    let text = '';
+    if (selector) {
+      for (const d of docs()) {
+        let el = null;
+        try { el = d.querySelector(selector); } catch {}
+        if (el) {
+          // 지정 영역이 속한 큰 덩어리(상세 화면)에서 찾기
+          let box = el;
+          const has = new RegExp(PHONE_RE.source);
+          for (let k = 0; k < 6 && box.parentElement && !has.test(readAll(box)); k++) box = box.parentElement;
+          text = readAll(box);
+          break;
+        }
+      }
+    }
+    if (!text) {
+      for (const d of docs()) {
+        text += '\n' + (d.body ? d.body.innerText : '');
+        for (const f of d.querySelectorAll('input,textarea,select')) if (isVisible(f)) text += '\n' + readEl(f);
+      }
+    }
+    const t = tokens(text);
+    const i = t.findIndex((x) => x.p && x.v === plate);
+    let found = null;
+    if (i >= 0) {
+      for (let k = i + 1; k < t.length; k++) {
+        if (t[k].p && t[k].v !== plate) break;
+        if (!t[k].p) { found = t[k].v; break; }
+      }
+      if (!found) for (let k = i - 1; k >= 0; k--) if (!t[k].p) { found = t[k].v; break; }
+    }
+    if (!found) {
+      const ph = uniq(t.filter((x) => !x.p).map((x) => x.v));
+      if (ph.length === 1) found = ph[0];
+    }
+    if (found) phoneFor[plate] = found;
+    return found || phoneFor[plate] || null;
+  }
+
   const findPlates = (text) => [...(text || '').matchAll(PLATE_RE)].map((m) => norm(m[0]));
 
   function pretty(p) {
@@ -173,6 +231,11 @@
   .src button{all:unset;color:#1f5fa8;text-decoration:underline;cursor:pointer;margin-left:4px}
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 10px}
   .chip{all:unset;cursor:pointer;padding:5px 9px;border:1.5px solid var(--ink);border-radius:5px;background:#fff;font-weight:700;font-size:13px}
+  .phone{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#fff;border:1px solid #c9cfc8;border-radius:8px;padding:7px 8px;margin:0 0 4px}
+  .phone span{flex:1;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pbtn{all:unset;cursor:pointer;padding:6px 9px;border-radius:6px;background:#5b6773;color:#fff;font-size:12.5px;font-weight:700}
+  .pbtn.call{background:#1f5fa8}
+  .pbtn:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
   .chip.on{background:var(--ink);color:#fff}
   .btn{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;padding:12px 10px;border-radius:9px;
     font-weight:700;font-size:15px;color:#fff;cursor:pointer;margin-top:8px}
@@ -214,6 +277,11 @@
       <div class="plate empty" data-plate>차번호 없음</div>
       <div class="src" data-src></div>
       <div class="chips" data-chips hidden></div>
+      <div class="phone" data-phonerow hidden>
+        <span data-phone></span>
+        <button class="pbtn call" data-act="call">📞 휴대폰으로 전화</button>
+        <button class="pbtn" data-act="sms">완료 문자</button>
+      </div>
       <button class="btn go" data-act="done">정비 완료 호출</button>
       <button class="btn warn" data-act="check">작업장 호출 (점검 안내)</button>
       <button class="btn stop" data-act="stop" hidden>방송 멈추기</button>
@@ -265,7 +333,7 @@
     document.documentElement.appendChild(hostEl);
 
     $ = {};
-    for (const el of root.querySelectorAll('[data-w],[data-ttl],[data-plate],[data-src],[data-chips],[data-log],[data-cfg],[data-manual],[data-pickinfo],[data-voicehint],[data-tabletcfg],[data-pccfg],[data-hl],[data-pickbar],[data-ratev],[data-drag]')) {
+    for (const el of root.querySelectorAll('[data-w],[data-ttl],[data-plate],[data-src],[data-chips],[data-phonerow],[data-phone],[data-log],[data-cfg],[data-manual],[data-pickinfo],[data-voicehint],[data-tabletcfg],[data-pccfg],[data-hl],[data-pickbar],[data-ratev],[data-drag]')) {
       for (const k of Object.keys(el.dataset)) $[k] = el;
     }
     $.btnDone = root.querySelector('[data-act="done"]');
@@ -310,8 +378,12 @@
     'area-empty': '지정한 영역에 차번호가 없습니다.',
   };
 
+  let curPhone = null;
   function render() {
     const p = currentPlate();
+    curPhone = detectPhone(p);
+    $.phonerow.hidden = !curPhone;
+    if (curPhone) $.phone.textContent = prettyPhone(curPhone);
     if (p !== lastShown) {
       $.plate.textContent = p ? pretty(p) : '차번호 없음';
       $.plate.classList.toggle('empty', !p);
@@ -584,6 +656,19 @@
       else if (act === 'stop') {
         chrome.runtime.sendMessage({ type: 'stop' }).catch(() => {});
         if (settings.output === 'tablet') remote('stop');
+      } else if (act === 'call' || act === 'sms') {
+        const plate = currentPlate();
+        if (!curPhone) return setLog('이 차량의 전화번호를 찾지 못했습니다.', true);
+        if (!String(settings.tabletHost || '').trim()) {
+          $.cfg.hidden = false;
+          return setLog(TABLET_ERR.nohost, true);
+        }
+        setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : '휴대폰으로 완료 문자 요청 중…');
+        remote(act, { plate, phone: curPhone }).then((r) => {
+          if (r && r.ok) setLog(act === 'call' ? `${prettyPhone(curPhone)} 휴대폰 알림을 누르면 전화가 연결됩니다.` : `${nowTime()}  ${prettyPhone(curPhone)} 완료 문자 요청함`);
+          else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
+          else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
+        });
       } else if (act === 'ping') {
         setLog('태블릿 연결 확인 중…');
         remote('ping').then((r) => {

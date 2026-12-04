@@ -86,12 +86,33 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44f)).apply { topMargin = dp(8f) }
         visibility = View.GONE
     }
+    // 고객 전화번호 줄: 번호 + [전화] [완료 문자]
+    private val phoneView = TextView(svc).apply {
+        textSize = 16f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    private fun smallButton(label: String, color: Int) = Button(svc).apply {
+        text = label; textSize = 13f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
+        minWidth = 0; minimumWidth = 0; setPadding(dp(10f), 0, dp(10f), 0)
+        background = round(color, 7f)
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)).apply { leftMargin = dp(6f) }
+    }
+    private val callBtn = smallButton("📞 전화", Color.parseColor("#1F5FA8"))
+    private val smsBtn = smallButton("완료 문자", Color.parseColor("#5B6773"))
+    private val phoneRow = LinearLayout(svc).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(10f), dp(6f), dp(6f), dp(6f))
+        background = round(Color.WHITE, 8f, 1, Color.parseColor("#C9CFC8"))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) }
+        addView(phoneView); addView(callBtn); addView(smsBtn)
+        visibility = View.GONE
+    }
     private val logView = TextView(svc).apply { textSize = 12.5f; setTextColor(SUB); setPadding(0, dp(8f), 0, 0) }
     private val body = LinearLayout(svc).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
-        addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll)
+        addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
         addView(doneBtn); addView(checkBtn); addView(stopBtn); addView(logView)
     }
 
@@ -116,6 +137,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
         doneBtn.setOnClickListener { svc.announce("done") }
         checkBtn.setOnClickListener { svc.announce("check") }
+        callBtn.setOnClickListener { svc.callCustomer() }
+        smsBtn.setOnClickListener { svc.smsCustomer() }
         stopBtn.setOnClickListener { Announcer.get(svc).stop() }
         autoBtn.setOnClickListener { svc.backToAuto() }
         minBtn.setOnClickListener {
@@ -179,8 +202,12 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         attached = false
     }
 
-    fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean) {
+    fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean, phone: String?) {
         currentPlate = plate
+        if (phone != null) {
+            phoneView.text = Phones.pretty(phone)
+            phoneRow.visibility = View.VISIBLE
+        } else phoneRow.visibility = View.GONE
         if (plate != shownPlate) {
             shownPlate = plate
             if (plate == null) {

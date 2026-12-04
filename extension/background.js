@@ -97,7 +97,7 @@ chrome.commands.onCommand.addListener(async (cmd) => {
 });
 
 // ───────── 태블릿(블루투스 스피커 연결)으로 방송 보내기 ─────────
-async function remote({ action, host, code, kind, plate }) {
+async function remote({ action, host, code, kind, plate, phone }) {
   const h = String(host || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   if (!h) return { ok: false, reason: 'nohost' };
   const base = h.includes(':') ? `http://${h}` : `http://${h}:8765`;
@@ -111,12 +111,13 @@ async function remote({ action, host, code, kind, plate }) {
       res = await fetch(`${base}/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, kind, plate }),
+        body: JSON.stringify({ code, kind, plate, phone }),
         signal: ctrl.signal,
       });
     }
     const j = await res.json().catch(() => ({}));
     if (res.status === 403) return { ok: false, reason: 'code' };
+    if (res.status === 409) return { ok: false, reason: 'nophone' };
     if (!res.ok) return { ok: false, reason: 'error' };
     return { ok: true, ...j };
   } catch {

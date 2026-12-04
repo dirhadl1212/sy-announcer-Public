@@ -9,6 +9,7 @@ class Prefs(ctx: Context) {
     companion object {
         const val PORT = 8765
         const val DEF_DONE = "{차번호} 차량 고객님, 차량 정비가 완료되었습니다. 카운터로 와 주시기 바랍니다."
+        const val DEF_SMS = "[성열카센터] 고객님의 {차번호} 차량 정비가 완료되었습니다. 감사합니다."
         const val DEF_CHECK = "{차번호} 차량 고객님, 점검 결과를 안내해 드리겠습니다. 작업장으로 와 주시기 바랍니다."
     }
 
@@ -76,6 +77,24 @@ class Prefs(ctx: Context) {
     var forwardCode: String
         get() = sp.getString("fwdCode", "") ?: ""
         set(v) = sp.edit().putString("fwdCode", v.trim()).apply()
+
+    /** 완료 문자 문구 */
+    var smsTemplate: String
+        get() = sp.getString("smsTpl", DEF_SMS) ?: DEF_SMS
+        set(v) = sp.edit().putString("smsTpl", v).apply()
+
+    /** 태블릿이 기억하는 '전화·문자 담당 휴대폰' (휴대폰이 스스로 알려 옴) */
+    var phoneHost: String
+        get() = sp.getString("phHost", "") ?: ""
+        set(v) = sp.edit().putString("phHost", v).apply()
+
+    var phoneCode: String
+        get() = sp.getString("phCode", "") ?: ""
+        set(v) = sp.edit().putString("phCode", v).apply()
+
+    var phoneSeen: Long
+        get() = sp.getLong("phSeen", 0L)
+        set(v) = sp.edit().putLong("phSeen", v).apply()
 
     var lastUpdateCheck: Long
         get() = sp.getLong("luc", 0L)

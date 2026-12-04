@@ -52,7 +52,8 @@ class AnnounceService : Service() {
     private val updateTick = object : Runnable {
         override fun run() {
             Updater.checkInBackground(this@AnnounceService)
-            handler.postDelayed(this, 60 * 60 * 1000L)
+            Contact.register(this@AnnounceService)
+            handler.postDelayed(this, 60 * 1000L)
         }
     }
     private var wifiLock: WifiManager.WifiLock? = null
