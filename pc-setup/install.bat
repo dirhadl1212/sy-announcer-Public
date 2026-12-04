@@ -4,7 +4,11 @@ echo.
 echo  성열카센터 대기실 안내방송 - PC 설치
 echo  ------------------------------------
 if not exist C:\sy-announcer-updater mkdir C:\sy-announcer-updater
-copy /Y "%~dp0update.ps1" C:\sy-announcer-updater\update.ps1 >nul
+if exist "%~dp0update.ps1" (
+  copy /Y "%~dp0update.ps1" C:\sy-announcer-updater\update.ps1 >nul
+) else (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/dirhadl1212/sy-announcer-Public/main/pc-setup/update.ps1 -OutFile C:\sy-announcer-updater\update.ps1"
+)
 echo  1) 최신 버전 받는 중...
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\sy-announcer-updater\update.ps1
 if not exist C:\sy-announcer-pc\manifest.json (
