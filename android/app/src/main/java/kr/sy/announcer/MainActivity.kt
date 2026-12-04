@@ -42,8 +42,6 @@ class MainActivity : Activity() {
     private lateinit var accBtn: Button
     private lateinit var notiRow: TextView
     private lateinit var notiBtn: Button
-    private lateinit var callRow: TextView
-    private lateinit var callBtn: Button
     private lateinit var linkView: TextView
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
@@ -104,10 +102,6 @@ class MainActivity : Activity() {
         row(notiRow, notiBtn)
         batRow = statusRow(); batBtn = action("설정") { askBattery() }
         row(batRow, batBtn)
-        callRow = statusRow(); callBtn = action("허용") {
-            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 2)
-        }
-        if (Contact.isPhone(this)) row(callRow, callBtn)
 
         section("방송 스피커")
         col.addView(small("블루투스 스피커가 연결된 기기는 '이 기기', 휴대폰처럼 스피커가 없는 기기는 '태블릿으로 보내기'를 고르세요."))
@@ -290,9 +284,6 @@ class MainActivity : Activity() {
         val batOk = pm.isIgnoringBatteryOptimizations(packageName)
         mark(batRow, batOk, "절전 예외 설정됨", "절전 때문에 PC 방송이 끊길 수 있음", batBtn)
 
-        val callOk = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
-        mark(callRow, callOk, "전화·문자 권한 허용됨", "전화·문자 권한 없음 (고객 전화·완료 문자용)", callBtn)
 
         linkView.text = when {
             Contact.isPhone(this) && prefs.forward && prefs.forwardHost.isNotBlank() ->

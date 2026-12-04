@@ -1,6 +1,5 @@
 package kr.sy.announcer
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.telephony.SmsManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,30 +16,30 @@ import kotlin.concurrent.thread
 /**
  * 고객 전화 걸기 / 완료 문자 보내기.
  * 실제 전화·문자는 항상 휴대폰에서 나감.
- *  - 휴대폰에서 누르면: 바로 전화 / 바로 문자
- *  - 태블릿·PC에서 누르면: 태블릿 → 휴대폰으로 전달 → 휴대폰에 '전화 걸기' 알림 / 문자 발송
+ *  - 휴대폰에서 누르면: 번호가 입력된 전화 화면 / 문구가 채워진 문자 화면이 바로 열림
+ *  - 태블릿·PC에서 누르면: 태블릿 → 휴대폰으로 전달 → 휴대폰에 알림, 누르면 같은 화면
  */
 object Contact {
     private const val CH = "call"
-    private val recentSms = HashMap<String, Long>()
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
     fun isPhone(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
 
-    private fun granted(ctx: Context, perm: String) =
-        ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+    // 삼성·통신사 보안이 '접근성 + 전화/문자 직접 발신' 조합을 보이스피싱 앱으로 막기 때문에
+    // 전화는 번호가 입력된 전화 화면을, 문자는 문구가 채워진 문자 화면을 여는 방식으로 함 (발신 버튼만 누르면 됨)
+    private fun callIntent(phone: String): Intent =
+        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun callIntent(ctx: Context, phone: String): Intent {
-        val action = if (granted(ctx, Manifest.permission.CALL_PHONE)) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        return Intent(action, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    private fun smsIntent(phone: String, text: String): Intent =
+        Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone"))
+            .putExtra("sms_body", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     // ───────── 누른 쪽 ─────────
 
     /** 플로팅 창·PC에서 '전화 걸기'를 누름 */
     fun call(ctx: Context, plate: String?, phone: String) {
         if (isPhone(ctx)) {
-            try { ctx.startActivity(callIntent(ctx, phone)) }
+            try { ctx.startActivity(callIntent(phone)) }
             catch (_: Exception) { notifyCall(ctx, plate, phone) }
             return
         }
@@ -50,8 +48,8 @@ object Contact {
 
     /** '완료 문자 보내기'를 누름 */
     fun sms(ctx: Context, plate: String, phone: String) {
-        if (isPhone(ctx)) { sendSms(ctx, plate, phone); return }
-        route(ctx, "sms", plate, phone, "휴대폰으로 문자 발송을 요청했습니다.")
+        if (isPhone(ctx)) { openSms(ctx, plate, phone, fromHere = true); return }
+        route(ctx, "sms", plate, phone, "휴대폰에 '완료 문자' 알림을 보냈습니다. 눌러서 보내세요.")
     }
 
     /** 태블릿이면 등록된 휴대폰으로, 휴대폰 설정을 쓰는 기기면 태블릿으로 보냄 */
@@ -82,7 +80,7 @@ object Contact {
     /** /call, /sms 요청 처리. 반환: HTTP 상태 코드 */
     fun handle(ctx: Context, action: String, plate: String?, phone: String): Int {
         if (isPhone(ctx)) {
-            if (action == "call") notifyCall(ctx, plate, phone) else sendSms(ctx, plate ?: "", phone)
+            if (action == "call") notifyCall(ctx, plate, phone) else openSms(ctx, plate ?: "", phone, fromHere = false)
             return 200
         }
         // 태블릿: 등록된 휴대폰으로 넘김
@@ -98,7 +96,7 @@ object Contact {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "고객 전화 연결", NotificationManager.IMPORTANCE_HIGH))
         val pi = PendingIntent.getActivity(
-            ctx, phone.hashCode(), callIntent(ctx, phone),
+            ctx, phone.hashCode(), callIntent(phone),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val title = (if (!plate.isNullOrBlank()) "${Plates.pretty(plate)} 고객  " else "고객  ") + Phones.pretty(phone)
@@ -112,38 +110,27 @@ object Contact {
             .build())
     }
 
-    private fun sendSms(ctx: Context, plate: String, phone: String) {
-        val key = "$plate/$phone"
-        val now = System.currentTimeMillis()
-        synchronized(recentSms) {
-            val last = recentSms[key]
-            if (last != null && now - last < 10 * 60 * 1000L) {
-                Status.post("${Phones.pretty(phone)} 에 10분 안에 이미 문자를 보냈습니다.", false)
-                return
-            }
-            recentSms[key] = now
-        }
+    /** 완료 문자: 문구가 채워진 문자 화면 열기 (휴대폰에서 누르면 바로, 태블릿·PC에서 오면 알림으로) */
+    private fun openSms(ctx: Context, plate: String, phone: String, fromHere: Boolean) {
         val text = Prefs(ctx).smsTemplate.replace("{차번호}", Plates.pretty(plate)).trim()
-        if (!granted(ctx, Manifest.permission.SEND_SMS)) {
-            // 권한이 없으면 문자 앱을 문구 채운 상태로 열어 줌 (보내기만 누르면 됨)
-            val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone"))
-                .putExtra("sms_body", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try { ctx.startActivity(i) } catch (_: Exception) {}
-            Status.post("문자 권한이 없어 문자 앱을 열었습니다. 보내기를 누르세요.", false)
-            return
+        val intent = smsIntent(phone, text)
+        if (fromHere) {
+            try { ctx.startActivity(intent); Status.post("문자 화면을 열었습니다. 보내기를 누르세요.", false); return }
+            catch (_: Exception) {}
         }
-        try {
-            @Suppress("DEPRECATION")
-            val sm = if (android.os.Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
-            val parts = sm.divideMessage(text)
-            if (parts.size > 1) sm.sendMultipartTextMessage(phone, null, parts, null, null)
-            else sm.sendTextMessage(phone, null, text, null, null)
-            val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-            Status.post("$t  ${Phones.pretty(phone)} 완료 문자 보냄", false)
-        } catch (e: Exception) {
-            synchronized(recentSms) { recentSms.remove(key) }
-            Status.post("문자를 보내지 못했습니다: ${e.message}", false)
-        }
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH, "고객 전화 연결", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(
+            ctx, ("sms" + phone).hashCode(), intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        nm.notify(4, Notification.Builder(ctx, CH)
+            .setSmallIcon(android.R.drawable.sym_action_email)
+            .setContentTitle("${Plates.pretty(plate)} 고객  ${Phones.pretty(phone)}")
+            .setContentText("눌러서 완료 문자 보내기")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build())
     }
 
     // ───────── 휴대폰 → 태블릿 등록 ─────────
