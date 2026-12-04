@@ -1,0 +1,154 @@
+package kr.sy.announcer
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+
+/**
+ * 매장 와이파이에서 PC가 보내는 방송 요청을 받는 작은 서버.
+ *  GET  /ping?code=1234
+ *  POST /announce  {"kind":"done|check","plate":"83머4472","code":"1234"}
+ *  POST /stop      {"code":"1234"}
+ */
+class HttpServer(private val ctx: Context, private val port: Int) {
+    private var server: ServerSocket? = null
+    private val pool = Executors.newFixedThreadPool(4)
+    @Volatile private var running = false
+
+    fun start() {
+        if (running) return
+        running = true
+        Thread({
+            while (running) {
+                try {
+                    val ss = ServerSocket()
+                    ss.reuseAddress = true
+                    ss.bind(InetSocketAddress(port))
+                    server = ss
+                    while (running) {
+                        val s = ss.accept()
+                        pool.execute { handle(s) }
+                    }
+                } catch (_: Exception) {
+                    if (running) Thread.sleep(2000) // 포트가 잠시 막혔으면 다시 시도
+                }
+            }
+        }, "http-server").apply { isDaemon = true; start() }
+    }
+
+    fun stop() {
+        running = false
+        try { server?.close() } catch (_: Exception) {}
+    }
+
+    private fun handle(s: Socket) {
+        s.use { sock ->
+            try {
+                sock.soTimeout = 5000
+                val input = sock.getInputStream()
+                val head = readHead(input) ?: return
+                val lines = head.split("\r\n")
+                val parts = lines[0].split(" ")
+                if (parts.size < 2) return
+                val method = parts[0]
+                val target = parts[1]
+                var len = 0
+                for (l in lines.drop(1)) {
+                    val i = l.indexOf(':')
+                    if (i > 0 && l.substring(0, i).trim().equals("content-length", true)) {
+                        len = l.substring(i + 1).trim().toIntOrNull() ?: 0
+                    }
+                }
+                val body = if (len in 1..65536) readN(input, len) else ""
+                val path = target.substringBefore('?')
+                val query = parseQuery(target.substringAfter('?', ""))
+                val json = try { if (body.isNotBlank()) JSONObject(body) else JSONObject() } catch (_: Exception) { JSONObject() }
+                fun param(k: String) = json.optString(k, "").ifEmpty { query[k] ?: "" }
+
+                if (method == "OPTIONS") return respond(sock, 204, null)
+
+                val prefs = Prefs(ctx)
+                val codeOk = param("code") == prefs.code
+
+                when (path) {
+                    "/ping" -> respond(sock, 200, JSONObject()
+                        .put("ok", true)
+                        .put("app", "sy-announcer")
+                        .put("version", BuildConfig.VERSION_NAME)
+                        .put("codeOk", codeOk))
+                    "/announce" -> {
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val kind = if (param("kind") == "check") "check" else "done"
+                        val plate = Plates.normalize(param("plate"))
+                        if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
+                        Announcer.get(ctx).enqueue(kind, plate, "PC")
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
+                    "/stop" -> {
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        Announcer.get(ctx).stop()
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
+                    else -> respond(sock, 404, JSONObject().put("ok", false))
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun readHead(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        var last4 = 0
+        while (out.size() < 16384) {
+            val b = input.read()
+            if (b < 0) return null
+            out.write(b)
+            last4 = (last4 shl 8) or b
+            if (last4 == 0x0D0A0D0A) return String(out.toByteArray(), Charsets.UTF_8).trimEnd()
+        }
+        return null
+    }
+
+    private fun readN(input: InputStream, n: Int): String {
+        val buf = ByteArray(n)
+        var off = 0
+        while (off < n) {
+            val r = input.read(buf, off, n - off)
+            if (r < 0) break
+            off += r
+        }
+        return String(buf, 0, off, Charsets.UTF_8)
+    }
+
+    private fun parseQuery(q: String): Map<String, String> =
+        q.split('&').filter { it.contains('=') }.associate {
+            val k = it.substringBefore('=')
+            val v = it.substringAfter('=')
+            URLDecoder.decode(k, "UTF-8") to URLDecoder.decode(v, "UTF-8")
+        }
+
+    private fun respond(sock: Socket, code: Int, json: JSONObject?) {
+        val body = (json?.toString() ?: "").toByteArray(Charsets.UTF_8)
+        val reason = when (code) { 200 -> "OK"; 204 -> "No Content"; 400 -> "Bad Request"; 403 -> "Forbidden"; else -> "Not Found" }
+        val head = buildString {
+            append("HTTP/1.1 $code $reason\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ${body.size}\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+            append("Access-Control-Allow-Headers: Content-Type\r\n")
+            append("Access-Control-Allow-Private-Network: true\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        val out = sock.getOutputStream()
+        out.write(head.toByteArray(Charsets.UTF_8))
+        out.write(body)
+        out.flush()
+    }
+}

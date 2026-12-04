@@ -1,0 +1,44 @@
+# main에 새 코드가 올라오면 태블릿·휴대폰 APK와 PC 확장을 만들어 '릴리스'로 올린다
+# → 태블릿·휴대폰 앱은 알림으로, PC는 1시간마다 도우미가 새 버전을 받아 간다
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 버전 번호
+        run: |
+          echo "VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
+          echo "VERSION_NAME=2.${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
+          echo "EXT_VERSION=2.${GITHUB_RUN_NUMBER}.0" >> $GITHUB_ENV
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: 태블릿·휴대폰 APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../sy-announcer.apk
+      - name: PC 확장
+        run: |
+          mkdir -p dist/sy-announcer-pc
+          cp -r extension/* dist/sy-announcer-pc/
+          jq --arg v "$EXT_VERSION" '.version = $v' extension/manifest.json > dist/sy-announcer-pc/manifest.json
+          (cd dist && zip -qr ../sy-announcer-pc.zip sy-announcer-pc)
+          (cd pc-setup && zip -q ../sy-announcer-pc-setup.zip install.bat update.ps1)
+      - name: 릴리스 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="$(git log -1 --pretty=%B)"
+          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-announcer-pc.zip sy-announcer-pc-setup.zip \
+            --title "대기실 안내방송 ${VERSION_NAME}" --notes "$NOTES" --latest

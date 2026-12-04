@@ -1,0 +1,721 @@
+// 성열카센터 대기실 안내방송 - 화면 위 플로팅 창
+(() => {
+  if (window.top !== window) return;
+  if (window.__syAnnouncer) return;
+  window.__syAnnouncer = true;
+
+  // ───────── 설정 ─────────
+  const HOST = location.host || 'local';
+  const K = { enabled: `enabled:${HOST}`, selector: `selector:${HOST}`, pos: `pos:${HOST}`, settings: 'settings' };
+  const DEFAULTS = {
+    tplDone: '{차번호} 차량 고객님, 차량 정비가 완료되었습니다. 카운터로 와 주시기 바랍니다.',
+    tplCheck: '{차번호} 차량 고객님, 점검 결과를 안내해 드리겠습니다. 작업장으로 와 주시기 바랍니다.',
+    repeat: 2,
+    rate: 1.0,
+    chime: true,
+    voiceName: '',
+    output: 'tablet',
+    tabletHost: '',
+    tabletCode: '',
+    v: 4,
+  };
+
+  // ───────── 차번호 인식 ─────────
+  const REGION = '서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주';
+  const PLATE_RE = new RegExp(`(?<!\\d)(?:(?:${REGION})\\s?)?\\d{2,3}\\s?[가-힣]\\s?\\d{4}(?!\\d)`, 'g');
+  const PLATE_FULL = new RegExp(`^(${REGION})?(\\d{2,3})([가-힣])(\\d{4})$`);
+  const DIGIT = ['공', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
+  const SELECTED_SEL =
+    '[aria-selected="true"],[aria-current="true"],[aria-current="page"],.selected,.active,.on,.is-selected,.is-active,.select,.checked';
+
+  const norm = (s) => s.replace(/\s+/g, '');
+  const uniq = (a) => [...new Set(a)];
+  const findPlates = (text) => [...(text || '').matchAll(PLATE_RE)].map((m) => norm(m[0]));
+
+  function pretty(p) {
+    const m = p && p.match(PLATE_FULL);
+    if (!m) return p || '';
+    return `${m[1] ? m[1] + ' ' : ''}${m[2]}${m[3]} ${m[4]}`;
+  }
+  // "83머4472" → "팔삼 머, 사사칠이" (방송에서 흔히 읽는 방식)
+  function spoken(p) {
+    const m = p.match(PLATE_FULL);
+    if (!m) return p;
+    const spell = (d) => d.split('').map((c) => DIGIT[+c]).join('');
+    return `${m[1] ? m[1] + ' ' : ''}${spell(m[2])} ${m[3]}, ${spell(m[4])}`;
+  }
+
+  function readEl(el) {
+    if (!el) return '';
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return el.value || '';
+    if (tag === 'SELECT') return el.selectedOptions?.[0]?.text || '';
+    return el.innerText || el.textContent || '';
+  }
+  function readAll(el) {
+    let t = readEl(el);
+    if (el.querySelectorAll) for (const f of el.querySelectorAll('input,textarea,select')) t += '\n' + readEl(f);
+    return t;
+  }
+  const isVisible = (el) => !!(el.offsetParent || el.getClientRects().length);
+
+  function docs() {
+    const list = [document];
+    for (const f of document.querySelectorAll('iframe,frame')) {
+      try {
+        const d = f.contentDocument;
+        if (d && d.body) list.push(d);
+      } catch {
+        /* 다른 도메인 프레임은 읽을 수 없음 */
+      }
+    }
+    return list;
+  }
+
+  function detect() {
+    if (selector) {
+      let el = null;
+      for (const d of docs()) {
+        try {
+          el = d.querySelector(selector);
+        } catch {}
+        if (el) break;
+      }
+      if (!el) return { plate: null, candidates: [], source: 'missing' };
+      const ps = uniq(findPlates(readAll(el)));
+      return ps.length ? { plate: ps[0], candidates: [], source: 'area' } : { plate: null, candidates: [], source: 'area-empty' };
+    }
+    const all = [];
+    const sel = [];
+    for (const d of docs()) {
+      let t = d.body ? d.body.innerText : '';
+      for (const f of d.querySelectorAll('input,textarea,select')) if (isVisible(f)) t += '\n' + readEl(f);
+      all.push(...findPlates(t));
+      for (const el of d.querySelectorAll(SELECTED_SEL)) if (isVisible(el)) sel.push(...findPlates(readAll(el)));
+      const ae = d.activeElement;
+      if (ae && ae !== d.body && ae !== hostEl) sel.push(...findPlates(readEl(ae)));
+    }
+    const s = uniq(sel);
+    const a = uniq(all);
+    if (s.length === 1) return { plate: s[0], candidates: a.length > 1 ? a.slice(0, 12) : [], source: 'selected' };
+    if (a.length === 1) return { plate: a[0], candidates: [], source: 'single' };
+    if (a.length === 0) return { plate: null, candidates: [], source: 'none' };
+    return { plate: null, candidates: a.slice(0, 12), source: 'many' };
+  }
+
+  // ───────── 상태 ─────────
+  let settings = { ...DEFAULTS };
+  let enabled = false;
+  let selector = null;
+  let pos = null;
+  let auto = { plate: null, candidates: [], source: 'none' };
+  let autoSig = '';
+  let manualPlate = null;
+  let lastShown = null;
+  let speakingNow = false;
+  let hostEl = null;
+  let root = null;
+  let $ = {};
+  let observer = null;
+  let timer = null;
+  let debounce = null;
+  let picking = false;
+
+  let heldPlate = null; // 마지막으로 확실히 인식된 차량 (화면이 잠깐 바뀌어도 유지)
+  let lockUntil = 0; // 방송 중/직후에는 차량을 바꾸지 않음
+
+  const currentPlate = () => manualPlate || auto.plate || heldPlate;
+  const save = (obj) => chrome.storage.local.set(obj).catch(() => {});
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const nowTime = () => new Date().toTimeString().slice(0, 5);
+
+  function refresh() {
+    if (!hostEl) return;
+    if (speakingNow || Date.now() < lockUntil) return;
+    const next = detect();
+    const sig = JSON.stringify(next);
+    if (sig !== autoSig) {
+      autoSig = sig;
+      // 입고 프로그램에서 "다른 차량"을 새로 골랐을 때만 바꿈.
+      // 인식이 잠깐 끊기거나 화면이 갱신되는 정도로는 선택을 풀지 않음.
+      if (next.plate && next.plate !== heldPlate) {
+        heldPlate = next.plate;
+        manualPlate = null;
+      }
+      auto = next;
+    }
+    render();
+  }
+  function schedule() {
+    clearTimeout(debounce);
+    debounce = setTimeout(refresh, 300);
+  }
+
+  // ───────── 화면 ─────────
+  const CSS = `
+  :host{all:initial}
+  .w{--f:'Pretendard','Malgun Gothic','Apple SD Gothic Neo',sans-serif;--ink:#1d2733;--sub:#5b6773;
+    font:14px/1.45 var(--f);color:var(--ink);background:#f6f7f4;border:1px solid #c9cfc8;border-radius:12px;
+    box-shadow:0 10px 30px rgba(20,30,40,.28);width:284px;overflow:hidden}
+  .hd{display:flex;align-items:center;gap:2px;padding:7px 6px 7px 12px;background:var(--ink);color:#fff;cursor:move;user-select:none;touch-action:none}
+  .ttl{flex:1;font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ic{all:unset;width:28px;height:28px;display:grid;place-items:center;border-radius:6px;cursor:pointer;color:#cfd6dd;font-size:15px}
+  .ic:hover{background:rgba(255,255,255,.12);color:#fff}
+  .body{padding:14px 14px 12px}
+  .plate{position:relative;background:#fff;border:2.5px solid var(--ink);border-radius:7px;text-align:center;
+    font-size:30px;font-weight:800;letter-spacing:.02em;padding:8px 18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .plate::before,.plate::after{content:'';position:absolute;top:50%;width:6px;height:6px;border-radius:50%;background:#a3acb4;transform:translateY(-50%)}
+  .plate::before{left:7px}.plate::after{right:7px}
+  .plate.empty{color:#97a1aa;font-size:17px;font-weight:600;padding:15px 18px}
+  .plate.bump{animation:bump .6s ease-out}
+  @keyframes bump{from{background:#ffeaa0}to{background:#fff}}
+  .src{font-size:12px;color:var(--sub);margin:7px 2px 10px;min-height:17px}
+  .src button{all:unset;color:#1f5fa8;text-decoration:underline;cursor:pointer;margin-left:4px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 10px}
+  .chip{all:unset;cursor:pointer;padding:5px 9px;border:1.5px solid var(--ink);border-radius:5px;background:#fff;font-weight:700;font-size:13px}
+  .chip.on{background:var(--ink);color:#fff}
+  .btn{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;padding:12px 10px;border-radius:9px;
+    font-weight:700;font-size:15px;color:#fff;cursor:pointer;margin-top:8px}
+  .go{background:#1f7a4d}.go:hover{background:#18653f}
+  .warn{background:#b35c00}.warn:hover{background:#984e00}
+  .stop{background:#fff;color:#b3261e;border:1.5px solid #b3261e}
+  .busy{opacity:.45;pointer-events:none}
+  .ic:focus-visible,.btn:focus-visible,.chip:focus-visible,.sbtn:focus-visible,.src button:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+  .log{font-size:12px;color:var(--sub);margin-top:10px;min-height:16px}
+  .log.err{color:#b3261e}
+  .cfg{border-top:1px solid #d5d9d4;padding:12px 14px 14px;display:grid;gap:10px;max-height:55vh;overflow:auto;background:#eceee9}
+  label{display:grid;gap:4px;font-size:12px;color:#3c4752;font-weight:600}
+  input,textarea,select{font:inherit;font-size:13px;font-weight:400;color:var(--ink);background:#fff;border:1px solid #c3c9c2;border-radius:6px;padding:6px 8px;box-sizing:border-box;width:100%}
+  textarea{resize:vertical;min-height:56px}
+  input[type=checkbox]{width:auto}
+  input[type=range]{padding:0}
+  .row{display:flex;gap:6px}
+  .sbtn{all:unset;flex:1;text-align:center;padding:7px 8px;border-radius:6px;background:#fff;border:1px solid #9aa4ad;cursor:pointer;font-size:12px;font-weight:600}
+  .sbtn:hover{border-color:var(--ink)}
+  .hint{font-size:11.5px;color:var(--sub);font-weight:400}
+  .chk{display:flex;align-items:center;gap:6px}
+  .w.min .body,.w.min .cfg{display:none}
+  [hidden]{display:none!important}
+  .hl{position:fixed;pointer-events:none;border:2px solid #e0a100;background:rgba(255,200,0,.18);border-radius:4px;z-index:2147483647}
+  .pickbar{position:fixed;left:50%;top:12px;transform:translateX(-50%);background:#1d2733;color:#fff;padding:9px 16px;border-radius:8px;
+    font:13px/1.4 'Malgun Gothic',sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3);z-index:2147483647}
+  @media (prefers-reduced-motion:reduce){.plate.bump{animation:none}}
+  `;
+
+  const HTML = `
+  <div class="w" data-w>
+    <div class="hd" data-drag>
+      <span class="ttl" data-ttl>대기실 안내방송</span>
+      <button class="ic" data-act="min" title="접기/펼치기" aria-label="접기/펼치기">–</button>
+      <button class="ic" data-act="cfg" title="설정" aria-label="설정">⚙</button>
+      <button class="ic" data-act="close" title="이 사이트에서 끄기" aria-label="닫기">×</button>
+    </div>
+    <div class="body">
+      <div class="plate empty" data-plate>차번호 없음</div>
+      <div class="src" data-src></div>
+      <div class="chips" data-chips hidden></div>
+      <button class="btn go" data-act="done">정비 완료 호출</button>
+      <button class="btn warn" data-act="check">작업장 호출 (점검 안내)</button>
+      <button class="btn stop" data-act="stop" hidden>방송 멈추기</button>
+      <div class="log" data-log></div>
+    </div>
+    <div class="cfg" data-cfg hidden>
+      <label>차번호 직접 입력
+        <div class="row"><input data-manual placeholder="예: 12가3456"><button class="sbtn" data-act="apply" style="flex:0 0 52px">적용</button></div>
+      </label>
+      <div>
+        <div class="row"><button class="sbtn" data-act="pick">인식 영역 지정</button><button class="sbtn" data-act="unpick">지정 해제</button></div>
+        <div class="hint" data-pickinfo style="margin-top:5px"></div>
+      </div>
+      <label>방송 스피커<select data-k="output"><option value="tablet">태블릿에 연결된 블루투스 스피커</option><option value="pc">이 PC 스피커</option></select></label>
+      <div data-tabletcfg style="display:grid;gap:8px">
+        <div class="row">
+          <label style="flex:2">태블릿 주소<input data-k="tabletHost" placeholder="예: 192.168.0.23"></label>
+          <label style="flex:1">연결 코드<input data-k="tabletCode" inputmode="numeric" maxlength="4" placeholder="4자리"></label>
+        </div>
+        <button class="sbtn" data-act="ping">연결 확인</button>
+        <div class="hint">태블릿 안내방송 앱 첫 화면의 'PC에서 방송하기'에 나온 값을 넣으세요. 문구, 차임, 목소리는 태블릿 앱 설정을 따릅니다.</div>
+      </div>
+      <div data-pccfg style="display:grid;gap:10px">
+      <label>정비 완료 문구<textarea data-tpl="tplDone"></textarea></label>
+      <label>작업장 호출 문구<textarea data-tpl="tplCheck"></textarea></label>
+      <div class="hint">{차번호} 자리에 차번호가 들어갑니다.</div>
+      <div class="row">
+        <label style="flex:1">반복 횟수<select data-k="repeat"><option value="1">1번</option><option value="2">2번</option><option value="3">3번</option></select></label>
+        <label style="flex:1">말 속도 <span data-ratev></span><input type="range" min="0.6" max="1.3" step="0.05" data-k="rate"></label>
+      </div>
+      <label>음성<select data-k="voiceName"><option value="">자동 선택 (가장 자연스러운 음성)</option></select></label>
+      <div class="hint" data-voicehint hidden>더 자연스러운 목소리는 엣지(Edge) 브라우저에서 이 확장을 쓰면 나옵니다. (SunHi, InJoon Natural 음성)</div>
+      <label class="chk"><input type="checkbox" data-k="chime">방송 전 차임벨 (블루투스 스피커 깨우기)</label>
+      </div>
+      <button class="sbtn" data-act="test">미리 듣기</button>
+      <div class="hint">버전 ${chrome.runtime.getManifest().version} (새 버전은 자동으로 적용됩니다)</div>
+    </div>
+    <div class="hl" data-hl hidden></div>
+    <div class="pickbar" data-pickbar hidden>선택된 차량 번호가 표시되는 곳을 클릭하세요 (취소: Esc)</div>
+  </div>`;
+
+  function mount() {
+    if (hostEl) return;
+    hostEl = document.createElement('div');
+    hostEl.id = 'sy-announcer-host';
+    hostEl.style.cssText = 'all:initial;position:fixed;z-index:2147483646;right:16px;bottom:16px;';
+    root = hostEl.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>${CSS}</style>${HTML}`;
+    document.documentElement.appendChild(hostEl);
+
+    $ = {};
+    for (const el of root.querySelectorAll('[data-w],[data-ttl],[data-plate],[data-src],[data-chips],[data-log],[data-cfg],[data-manual],[data-pickinfo],[data-voicehint],[data-tabletcfg],[data-pccfg],[data-hl],[data-pickbar],[data-ratev],[data-drag]')) {
+      for (const k of Object.keys(el.dataset)) $[k] = el;
+    }
+    $.btnDone = root.querySelector('[data-act="done"]');
+    $.btnCheck = root.querySelector('[data-act="check"]');
+    $.btnStop = root.querySelector('[data-act="stop"]');
+
+    if (pos) place(pos.x, pos.y);
+    bindUI();
+    fillSettings();
+    loadVoices();
+
+    observer = new MutationObserver(schedule);
+    observer.observe(document.body, {
+      subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['class', 'aria-selected', 'aria-current', 'value', 'selected', 'style'],
+    });
+    for (const ev of ['input', 'change', 'click', 'keyup', 'focusin']) document.addEventListener(ev, schedule, true);
+    timer = setInterval(refresh, 2000);
+    refresh();
+  }
+
+  function unmount() {
+    if (!hostEl) return;
+    stopPick();
+    observer?.disconnect();
+    clearInterval(timer);
+    for (const ev of ['input', 'change', 'click', 'keyup', 'focusin']) document.removeEventListener(ev, schedule, true);
+    hostEl.remove();
+    hostEl = null;
+    root = null;
+    autoSig = '';
+    lastShown = null;
+  }
+
+  const SRC_TEXT = {
+    area: '지정한 영역에서 자동 인식',
+    selected: '선택된 차량에서 자동 인식',
+    single: '화면에서 자동 인식',
+    many: '차량이 여러 대 보입니다. 방송할 차량을 누르세요.',
+    none: '화면에서 차번호를 찾지 못했습니다.',
+    missing: '지정한 영역이 이 화면에 없습니다.',
+    'area-empty': '지정한 영역에 차번호가 없습니다.',
+  };
+
+  function render() {
+    const p = currentPlate();
+    if (p !== lastShown) {
+      $.plate.textContent = p ? pretty(p) : '차번호 없음';
+      $.plate.classList.toggle('empty', !p);
+      if (p) {
+        $.plate.classList.remove('bump');
+        void $.plate.offsetWidth;
+        $.plate.classList.add('bump');
+      }
+      lastShown = p;
+    }
+    $.ttl.textContent = $.w.classList.contains('min') && p ? `안내방송  ${pretty(p)}` : '대기실 안내방송';
+
+    if (manualPlate) {
+      $.src.innerHTML = '직접 고른 번호입니다.<button data-act="auto">자동 인식으로</button>';
+    } else {
+      $.src.textContent = !auto.plate && heldPlate
+        ? '마지막으로 선택한 차량을 유지하고 있습니다.'
+        : SRC_TEXT[auto.source] || '';
+    }
+
+    const showChips = !selector && auto.candidates.length > 1;
+    $.chips.hidden = !showChips;
+    if (showChips) {
+      $.chips.innerHTML = '';
+      for (const c of auto.candidates) {
+        const b = document.createElement('button');
+        b.className = 'chip' + (c === p ? ' on' : '');
+        b.textContent = pretty(c);
+        b.dataset.plate = c;
+        $.chips.appendChild(b);
+      }
+    }
+    $.pickinfo.textContent = selector
+      ? '인식 영역이 지정되어 있습니다. 그 영역의 차번호만 읽습니다.'
+      : '차량이 여러 대 보일 때, 입고 프로그램에서 선택한 차량 번호가 표시되는 곳을 한 번 지정해 두면 정확해집니다.';
+  }
+
+  function setLog(text, err = false) {
+    $.log.textContent = text;
+    $.log.classList.toggle('err', err);
+  }
+
+  function setSpeaking(on) {
+    speakingNow = on;
+    $.btnDone.classList.toggle('busy', on);
+    $.btnCheck.classList.toggle('busy', on);
+    $.btnStop.hidden = !on;
+  }
+
+  // ───────── 방송 ─────────
+  let actx = null;
+  // 딩-동-댕-동 4음 차임 (약 3.5초). 블루투스 스피커가 깨어나는 시간도 겸함
+  async function chime() {
+    try {
+      actx = actx || new AudioContext();
+      if (actx.state === 'suspended') await Promise.race([actx.resume(), sleep(300)]);
+      if (actx.state !== 'running') return;
+      const t0 = actx.currentTime + 0.08;
+      const master = actx.createGain();
+      master.gain.value = 0.32;
+      master.connect(actx.destination);
+      const notes = [523.25, 659.25, 783.99, 1046.5]; // 도 미 솔 (높은)도
+      notes.forEach((f, i) => {
+        const at = t0 + i * 0.62;
+        const ring = i === notes.length - 1 ? 2.2 : 1.6;
+        // 기음 + 배음을 섞어 실로폰/종소리처럼
+        [[1, 1], [2, 0.28], [3, 0.08]].forEach(([mul, vol]) => {
+          const o = actx.createOscillator();
+          const g = actx.createGain();
+          o.type = 'sine';
+          o.frequency.value = f * mul;
+          g.gain.setValueAtTime(0.0001, at);
+          g.gain.exponentialRampToValueAtTime(vol, at + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + ring / mul);
+          o.connect(g).connect(master);
+          o.start(at);
+          o.stop(at + ring + 0.05);
+        });
+      });
+      await sleep(3300);
+    } catch {
+      /* 차임 실패 시 음성만 */
+    }
+  }
+
+  async function speakText(text) {
+    try {
+      return await chrome.runtime.sendMessage({
+        type: 'speak', text, rate: Number(settings.rate), repeat: Number(settings.repeat), voiceName: settings.voiceName,
+      });
+    } catch (e) {
+      return { ok: false, reason: /invalidated/i.test(String(e)) ? 'reload' : 'error' };
+    }
+  }
+
+  async function announce(kind, plateOverride) {
+    if (speakingNow) return;
+    const plate = plateOverride || currentPlate();
+    if (!plate) {
+      setLog('차번호가 없습니다. 차량을 선택하거나 설정에서 직접 입력하세요.', true);
+      return;
+    }
+    const label0 = kind === 'done' ? '정비 완료 호출' : '작업장 호출';
+    if (settings.output === 'tablet') return sendToTablet(kind, plate, label0);
+    const tpl = kind === 'done' ? settings.tplDone : settings.tplCheck;
+    const text = tpl.split('{차번호}').join(spoken(plate));
+    const label = kind === 'done' ? '정비 완료 호출' : '작업장 호출';
+    setSpeaking(true);
+    setLog(`${pretty(plate)} ${label} 방송 중…`);
+    if (settings.chime) await chime();
+    const res = await speakText(text);
+    setSpeaking(false);
+    lockUntil = Date.now() + 3000;
+    if (res && res.ok) setLog(`${nowTime()}  ${pretty(plate)} ${label} 방송함`);
+    else if (res && res.reason === 'stopped') setLog('방송을 멈췄습니다.');
+    else if (res && res.reason === 'reload') setLog('확장 프로그램이 업데이트됐습니다. 페이지를 새로고침하세요.', true);
+    else setLog('음성 출력에 실패했습니다. 설정에서 음성을 바꿔 보세요.', true);
+  }
+
+  const TABLET_ERR = {
+    nohost: '태블릿 주소와 연결 코드를 입력하세요. (태블릿 안내방송 앱 첫 화면에 나옵니다)',
+    code: '연결 코드가 맞지 않습니다. 태블릿 앱에 나온 4자리를 확인하세요.',
+    offline: '태블릿에 연결하지 못했습니다. 태블릿 앱이 켜져 있고 같은 와이파이인지 확인하세요.',
+    error: '태블릿이 방송 요청을 받지 못했습니다.',
+  };
+  function remote(action, extra = {}) {
+    return chrome.runtime
+      .sendMessage({ type: 'remote', action, host: settings.tabletHost, code: settings.tabletCode, ...extra })
+      .catch(() => ({ ok: false, reason: 'error' }));
+  }
+  async function sendToTablet(kind, plate, label) {
+    if (!String(settings.tabletHost || '').trim()) {
+      $.cfg.hidden = false;
+      setLog(TABLET_ERR.nohost, true);
+      return;
+    }
+    setSpeaking(true);
+    setLog(`${pretty(plate)} ${label} 태블릿으로 보내는 중…`);
+    const res = await remote('announce', { kind, plate });
+    setSpeaking(false);
+    lockUntil = Date.now() + 3000;
+    if (res && res.ok) setLog(`${nowTime()}  ${pretty(plate)} ${label} 태블릿으로 보냄`);
+    else setLog(TABLET_ERR[res && res.reason] || TABLET_ERR.error, true);
+  }
+  function showOutput() {
+    const tab = settings.output === 'tablet';
+    $.tabletcfg.hidden = !tab;
+    $.pccfg.hidden = tab;
+  }
+
+  // ───────── 인식 영역 지정 ─────────
+  function cssPath(el) {
+    const doc = el.ownerDocument;
+    const parts = [];
+    while (el && el.nodeType === 1 && el !== doc.documentElement) {
+      if (el.id && !/\d{3,}/.test(el.id) && doc.querySelectorAll('#' + CSS.escape(el.id)).length === 1) {
+        parts.unshift('#' + CSS.escape(el.id));
+        break;
+      }
+      let s = el.tagName.toLowerCase();
+      const p = el.parentElement;
+      if (p) {
+        const same = [...p.children].filter((c) => c.tagName === el.tagName);
+        if (same.length > 1) s += `:nth-of-type(${same.indexOf(el) + 1})`;
+      }
+      parts.unshift(s);
+      el = p;
+    }
+    return parts.join(' > ');
+  }
+
+  const isOurs = (e) => e.composedPath().includes(hostEl);
+  function onPickMove(e) {
+    if (isOurs(e)) return void ($.hl.hidden = true);
+    const r = e.target.getBoundingClientRect();
+    Object.assign($.hl.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    $.hl.hidden = false;
+  }
+  function onPickBlock(e) {
+    if (isOurs(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+  function onPickClick(e) {
+    if (isOurs(e)) return;
+    onPickBlock(e);
+    let el = e.target;
+    let hit = el;
+    for (let i = 0; i < 6 && el && el !== document.body; i++, el = el.parentElement) {
+      if (findPlates(readAll(el)).length) {
+        hit = el;
+        break;
+      }
+    }
+    selector = cssPath(hit);
+    save({ [K.selector]: selector });
+    stopPick();
+    manualPlate = null;
+    autoSig = '';
+    refresh();
+    setLog(findPlates(readAll(hit)).length ? '인식 영역을 지정했습니다.' : '영역을 지정했습니다. 지금은 차번호가 없지만 차량을 선택하면 읽습니다.');
+  }
+  function onPickKey(e) {
+    if (e.key === 'Escape') {
+      stopPick();
+      setLog('영역 지정을 취소했습니다.');
+    }
+  }
+  function startPick() {
+    if (picking) return;
+    picking = true;
+    $.pickbar.hidden = false;
+    document.addEventListener('mousemove', onPickMove, true);
+    for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) document.addEventListener(ev, onPickBlock, true);
+    document.addEventListener('click', onPickClick, true);
+    document.addEventListener('keydown', onPickKey, true);
+  }
+  function stopPick() {
+    if (!picking) return;
+    picking = false;
+    if ($.pickbar) $.pickbar.hidden = true;
+    if ($.hl) $.hl.hidden = true;
+    document.removeEventListener('mousemove', onPickMove, true);
+    for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) document.removeEventListener(ev, onPickBlock, true);
+    document.removeEventListener('click', onPickClick, true);
+    document.removeEventListener('keydown', onPickKey, true);
+  }
+
+  // ───────── 이동/조작 ─────────
+  function place(x, y) {
+    const r = hostEl.getBoundingClientRect();
+    const w = r.width || 284;
+    x = Math.max(0, Math.min(window.innerWidth - w, x));
+    y = Math.max(0, Math.min(window.innerHeight - 40, y));
+    Object.assign(hostEl.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+  }
+
+  function bindUI() {
+    let drag = null;
+    $.drag.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const r = hostEl.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      $.drag.setPointerCapture(e.pointerId);
+    });
+    $.drag.addEventListener('pointermove', (e) => {
+      if (drag) place(e.clientX - drag.dx, e.clientY - drag.dy);
+    });
+    $.drag.addEventListener('pointerup', () => {
+      if (!drag) return;
+      drag = null;
+      const r = hostEl.getBoundingClientRect();
+      pos = { x: r.left, y: r.top };
+      save({ [K.pos]: pos });
+    });
+
+    root.addEventListener('click', (e) => {
+      const chip = e.target.closest('.chip');
+      if (chip) {
+        manualPlate = chip.dataset.plate;
+        lastShown = undefined;
+        render();
+        return;
+      }
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'done' || act === 'check') announce(act);
+      else if (act === 'stop') {
+        chrome.runtime.sendMessage({ type: 'stop' }).catch(() => {});
+        if (settings.output === 'tablet') remote('stop');
+      } else if (act === 'ping') {
+        setLog('태블릿 연결 확인 중…');
+        remote('ping').then((r) => {
+          if (r && r.ok && r.codeOk) setLog(`태블릿과 연결됐습니다. (앱 버전 ${r.version})`);
+          else if (r && r.ok) setLog(TABLET_ERR.code, true);
+          else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
+        });
+      }
+      else if (act === 'min') {
+        $.w.classList.toggle('min');
+        render();
+      } else if (act === 'cfg') {
+        $.w.classList.remove('min');
+        $.cfg.hidden = !$.cfg.hidden;
+      } else if (act === 'close') setEnabled(false);
+      else if (act === 'auto') {
+        manualPlate = null;
+        render();
+      } else if (act === 'apply') {
+        const v = norm($.manual.value);
+        if (!PLATE_FULL.test(v)) return setLog('차번호 형식이 아닙니다. 예: 12가3456', true);
+        manualPlate = v;
+        $.manual.value = '';
+        render();
+        setLog(`${pretty(v)}(으)로 바꿨습니다.`);
+      } else if (act === 'pick') startPick();
+      else if (act === 'unpick') {
+        selector = null;
+        chrome.storage.local.remove(K.selector).catch(() => {});
+        autoSig = '';
+        refresh();
+        setLog('인식 영역 지정을 해제했습니다.');
+      } else if (act === 'test') announce('done', currentPlate() || '12가3456');
+    });
+
+    $.manual.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') root.querySelector('[data-act="apply"]').click();
+      e.stopPropagation();
+    });
+
+    let saveT = null;
+    const onSetting = (e) => {
+      const el = e.target;
+      const k = el.dataset.k || el.dataset.tpl;
+      if (!k) return;
+      settings[k] = el.type === 'checkbox' ? el.checked : el.value;
+      if (k === 'rate') $.ratev.textContent = Number(el.value).toFixed(2);
+      if (k === 'output') showOutput();
+      clearTimeout(saveT);
+      saveT = setTimeout(() => save({ [K.settings]: settings }), 400);
+    };
+    $.cfg.addEventListener('input', onSetting);
+    $.cfg.addEventListener('change', onSetting);
+    // 설정 입력 중 키 입력이 입고 프로그램 단축키로 새지 않게
+    $.cfg.addEventListener('keydown', (e) => e.stopPropagation());
+  }
+
+  function fillSettings() {
+    for (const el of root.querySelectorAll('[data-tpl]')) el.value = settings[el.dataset.tpl];
+    for (const el of root.querySelectorAll('[data-k]')) {
+      const v = settings[el.dataset.k];
+      if (el.type === 'checkbox') el.checked = !!v;
+      else el.value = String(v);
+    }
+    $.ratev.textContent = Number(settings.rate).toFixed(2);
+    showOutput();
+  }
+
+  async function loadVoices() {
+    try {
+      const names = await chrome.runtime.sendMessage({ type: 'voices' });
+      const sel = root.querySelector('[data-k="voiceName"]');
+      for (const n of names || []) {
+        const o = document.createElement('option');
+        o.value = n;
+        o.textContent = /natural|online|google/i.test(n) ? `${n} (자연스러움)` : n;
+        sel.appendChild(o);
+      }
+      sel.value = settings.voiceName || '';
+      if (!names || !names.length) setLog('이 기기에 한국어 음성이 없습니다. 윈도우 설정에서 한국어 음성을 추가하세요.', true);
+      else if (!names.some((n) => /natural|online/i.test(n)))
+        $.voicehint.hidden = false;
+    } catch {}
+  }
+
+  function setEnabled(on) {
+    enabled = on;
+    save({ [K.enabled]: on });
+    on ? mount() : unmount();
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === 'toggle') setEnabled(!enabled);
+    else if (msg.type === 'announce') {
+      if (!enabled) setEnabled(true);
+      refresh();
+      announce(msg.kind);
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (hostEl && pos) place(pos.x, pos.y);
+  });
+
+  chrome.storage.local.get([K.enabled, K.selector, K.pos, K.settings]).then((v) => {
+    settings = { ...DEFAULTS, ...(v[K.settings] || {}) };
+    const saved = v[K.settings];
+    settings.v = saved ? saved.v || 1 : 3; // 예전 버전에서 저장된 설정은 아래에서 새 기본값으로 옮김
+    if (!settings.v || settings.v < 2) {
+      // 이전 버전의 기계음 설정은 초기화하고 자연스러운 음성을 자동 선택
+      settings.voiceName = '';
+      settings.rate = 1.0;
+      settings.v = 2;
+      save({ [K.settings]: settings });
+    }
+    if (settings.v < 4) {
+      // 1.3: 방송은 항상 태블릿(블루투스 스피커)을 거쳐 나감
+      settings.output = 'tablet';
+      settings.v = 4;
+      save({ [K.settings]: settings });
+    }
+    if (settings.v < 3) {
+      // 1.2: 방송은 기본으로 태블릿(블루투스 스피커)으로
+      settings.output = 'tablet';
+      settings.v = 3;
+      save({ [K.settings]: settings });
+    }
+    selector = v[K.selector] || null;
+    pos = v[K.pos] || null;
+    if (v[K.enabled]) {
+      enabled = true;
+      mount();
+    }
+  });
+})();

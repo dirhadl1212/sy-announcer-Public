@@ -1,0 +1,330 @@
+package kr.sy.announcer
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+
+/** 설정 / 상태 화면 */
+@SuppressLint("SetTextI18n", "UseSwitchCompatOrMaterialCode")
+class MainActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private val INK = Color.parseColor("#1D2733")
+    private val SUB = Color.parseColor("#5B6773")
+    private val OK = Color.parseColor("#1F7A4D")
+    private val BAD = Color.parseColor("#B3261E")
+
+    private lateinit var accRow: TextView
+    private lateinit var accBtn: Button
+    private lateinit var notiRow: TextView
+    private lateinit var notiBtn: Button
+    private lateinit var batRow: TextView
+    private lateinit var batBtn: Button
+    private lateinit var ipView: TextView
+    private lateinit var voiceView: TextView
+    private lateinit var appView: TextView
+    private lateinit var logView: TextView
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+    private val statusListener: (String, Boolean) -> Unit = { msg, _ -> if (::logView.isInitialized) logView.text = msg }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        window.statusBarColor = INK
+        AnnounceService.start(this)
+        setContentView(build())
+        Status.add(statusListener)
+        Updater.check(this, silent = !intent.getBooleanExtra("update", false))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("update", false)) Updater.check(this, silent = false)
+    }
+
+    override fun onDestroy() {
+        Status.remove(statusListener)
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    // ───────── 화면 구성 ─────────
+    private lateinit var col: LinearLayout
+
+    private fun build(): View {
+        col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(16f), dp(20f), dp(32f))
+        }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F6F7F4")); addView(col) }
+
+        col.addView(TextView(this).apply {
+            text = "대기실 안내방송"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
+        })
+        col.addView(small("버전 ${BuildConfig.VERSION_NAME}"))
+        col.addView(action("업데이트 확인") { Updater.check(this, silent = false) }, lp(top = 8f, h = 44f))
+
+        section("준비 상태")
+        accRow = statusRow(); accBtn = action("켜기") { openAccessibility() }
+        row(accRow, accBtn)
+        notiRow = statusRow(); notiBtn = action("허용") { askNotification() }
+        row(notiRow, notiBtn)
+        batRow = statusRow(); batBtn = action("설정") { askBattery() }
+        row(batRow, batBtn)
+
+        section("방송 스피커")
+        col.addView(small("블루투스 스피커가 연결된 기기는 '이 기기', 휴대폰처럼 스피커가 없는 기기는 '태블릿으로 보내기'를 고르세요."))
+        val outGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        outGroup.addView(RadioButton(this).apply { text = "이 기기 스피커로 방송"; id = 201; textSize = 15f })
+        outGroup.addView(RadioButton(this).apply { text = "태블릿으로 보내기 (태블릿 스피커로 방송)"; id = 202; textSize = 15f })
+        outGroup.check(if (prefs.forward) 202 else 201)
+        col.addView(outGroup)
+        val fwdBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fwdBox.addView(label("태블릿 주소"))
+        fwdBox.addView(field(prefs.forwardHost, "예: 192.168.0.23") { prefs.forwardHost = it })
+        fwdBox.addView(label("연결 코드"))
+        fwdBox.addView(field(prefs.forwardCode, "4자리") { prefs.forwardCode = it })
+        val pingResult = small("")
+        fwdBox.addView(action("연결 확인") { pingResult.text = "확인 중…"; Remote.ping(this) { pingResult.text = it } }, lp(top = 8f, h = 44f))
+        fwdBox.addView(pingResult)
+        col.addView(fwdBox)
+        fwdBox.visibility = if (prefs.forward) View.VISIBLE else View.GONE
+        outGroup.setOnCheckedChangeListener { _, id ->
+            prefs.forward = id == 202
+            fwdBox.visibility = if (prefs.forward) View.VISIBLE else View.GONE
+        }
+
+        section("PC·휴대폰에서 이 기기로 방송하기")
+        col.addView(small("스피커가 연결된 이 기기의 값입니다. PC 크롬 안내방송 설정(⚙)과 휴대폰 앱의 '태블릿으로 보내기'에 입력하세요. 같은 와이파이여야 합니다."))
+        ipView = TextView(this).apply {
+            textSize = 22f; setTextColor(INK); setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(8f).toFloat(); setStroke(dp(1f), Color.parseColor("#C3C9C2")) }
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        }
+        col.addView(ipView, lp(top = 8f))
+
+        section("방송 문구")
+        col.addView(small("{차번호} 자리에 차번호가 들어갑니다."))
+        col.addView(label("정비 완료 호출"))
+        col.addView(edit(prefs.tplDone) { prefs.tplDone = it })
+        col.addView(label("작업장 호출"))
+        col.addView(edit(prefs.tplCheck) { prefs.tplCheck = it })
+
+        section("소리")
+        col.addView(label("반복 횟수"))
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        for (n in 1..3) rg.addView(RadioButton(this).apply {
+            text = "${n}번"; id = 100 + n; textSize = 15f; setPadding(0, 0, dp(16f), 0)
+        })
+        rg.check(100 + prefs.repeat)
+        rg.setOnCheckedChangeListener { _, id -> prefs.repeat = id - 100 }
+        col.addView(rg)
+
+        val rateLabel = label("말 속도 ${"%.2f".format(prefs.rate)}")
+        col.addView(rateLabel)
+        col.addView(SeekBar(this).apply {
+            max = 14 // 0.6 ~ 1.3
+            progress = ((prefs.rate - 0.6f) / 0.05f).toInt().coerceIn(0, 14)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    val r = 0.6f + p * 0.05f
+                    prefs.rate = r
+                    rateLabel.text = "말 속도 ${"%.2f".format(r)}"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        })
+        col.addView(Switch(this).apply {
+            text = "방송 전 차임벨 (딩-동-댕-동)"; textSize = 15f; isChecked = prefs.chime
+            setOnCheckedChangeListener { _, b -> prefs.chime = b }
+        }, lp(top = 6f))
+
+        voiceView = small("")
+        col.addView(voiceView, lp(top = 10f))
+        val voiceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        voiceRow.addView(action("음성 엔진 바꾸기") { openTtsSettings() }, LinearLayout.LayoutParams(0, dp(48f), 1f).apply { rightMargin = dp(8f) })
+        voiceRow.addView(action("미리 듣기") {
+            if (prefs.forward) Remote.send(this, "done", "12가3456") else Announcer.get(this).enqueue("done", "12가3456", "미리 듣기")
+        }, LinearLayout.LayoutParams(0, dp(48f), 1f))
+        col.addView(voiceRow, lp(top = 6f))
+        col.addView(small("더 자연스러운 목소리: 음성 엔진을 'Samsung TTS' 또는 'Google 음성 인식 및 합성'으로 고르고, 한국어 음성 데이터를 받아 두세요. 바꾼 뒤 이 화면으로 돌아오면 바로 적용됩니다."))
+
+        section("플로팅 창")
+        col.addView(Switch(this).apply {
+            text = "모든 앱 위에 항상 띄우기"; textSize = 15f; isChecked = prefs.allApps
+            setOnCheckedChangeListener { _, b -> prefs.allApps = b }
+        })
+        appView = small("")
+        col.addView(appView, lp(top = 6f))
+        col.addView(action("카호스 앱 다시 찾기") {
+            prefs.targetPkg = null
+            refresh()
+        }, lp(top = 6f, h = 48f))
+
+        section("최근 방송")
+        logView = small(Status.last.ifEmpty { "아직 방송한 기록이 없습니다." })
+        col.addView(logView)
+
+        return scroll
+    }
+
+    private fun lp(top: Float = 0f, h: Float = -1f) = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        if (h < 0) LinearLayout.LayoutParams.WRAP_CONTENT else dp(h)
+    ).apply { topMargin = dp(top) }
+
+    private fun section(t: String) = col.addView(TextView(this).apply {
+        text = t; textSize = 17f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
+    }, lp(top = 26f))
+
+    private fun label(t: String) = TextView(this).apply {
+        text = t; textSize = 14f; setTextColor(Color.parseColor("#3C4752")); setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, dp(10f), 0, dp(4f))
+    }
+
+    private fun small(t: String) = TextView(this).apply { text = t; textSize = 13.5f; setTextColor(SUB); setPadding(0, dp(4f), 0, 0) }
+
+    private fun statusRow() = TextView(this).apply { textSize = 15f; setTextColor(INK) }
+
+    private fun action(t: String, onClick: () -> Unit) = Button(this).apply {
+        text = t; isAllCaps = false; textSize = 14f; setTextColor(INK); stateListAnimator = null
+        background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(8f).toFloat(); setStroke(dp(1f), Color.parseColor("#9AA4AD")) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun row(left: TextView, right: Button) {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        r.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        r.addView(right, LinearLayout.LayoutParams(dp(96f), dp(44f)))
+        col.addView(r, lp(top = 8f))
+    }
+
+    private fun field(value: String, hint: String, save: (String) -> Unit) = EditText(this).apply {
+        setText(value); this.hint = hint; textSize = 16f; isSingleLine = true
+        background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(8f).toFloat(); setStroke(dp(1f), Color.parseColor("#C3C9C2")) }
+        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { save(s?.toString().orEmpty()) }
+        })
+    }
+
+    private fun edit(value: String, save: (String) -> Unit) = EditText(this).apply {
+        setText(value); textSize = 15f; minLines = 2
+        background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(8f).toFloat(); setStroke(dp(1f), Color.parseColor("#C3C9C2")) }
+        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val t = s?.toString().orEmpty()
+                if (t.contains("{차번호}")) save(t)
+            }
+        })
+    }
+
+    // ───────── 상태 갱신 ─────────
+    private fun mark(v: TextView, ok: Boolean, okText: String, badText: String, btn: Button) {
+        v.text = if (ok) "✓ $okText" else "✕ $badText"
+        v.setTextColor(if (ok) OK else BAD)
+        btn.visibility = if (ok) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun refresh() {
+        if (!::accRow.isInitialized) return
+        val accOn = isAccessibilityOn()
+        mark(accRow, accOn, "차번호 인식 켜짐", "차번호 인식 꺼짐 (플로팅 창이 안 뜸)", accBtn)
+
+        val notiOk = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        mark(notiRow, notiOk, "알림 허용됨", "알림 꺼짐 (대기 상태 표시용)", notiBtn)
+
+        val pm = getSystemService(PowerManager::class.java)
+        val batOk = pm.isIgnoringBatteryOptimizations(packageName)
+        mark(batRow, batOk, "절전 예외 설정됨", "절전 때문에 PC 방송이 끊길 수 있음", batBtn)
+
+        val ip = AnnounceService.localIp()
+        ipView.text = if (ip != null) "태블릿 주소  $ip\n연결 코드    ${prefs.code}"
+        else "와이파이에 연결되어 있지 않습니다\n연결 코드    ${prefs.code}"
+
+        if (!Status.speaking) Announcer.get(this).reloadEngine()
+        voiceView.postDelayed({
+            val v = Announcer.get(this).voiceName
+            voiceView.text = "현재 음성: " + v.ifEmpty { "기본 음성" }
+        }, 1500)
+
+        val t = prefs.targetPkg
+        appView.text = if (t == null) "아직 차번호가 보이는 앱을 찾지 못했습니다. 카호스 앱에서 차량을 열면 자동으로 찾습니다."
+        else "창을 띄우는 앱: ${appLabel(t)}"
+
+        AnnounceService.start(this)
+    }
+
+    private fun appLabel(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    private fun isAccessibilityOn(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return enabled.split(':').any { it.startsWith("$packageName/") }
+    }
+
+    private fun openAccessibility() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    private fun askNotification() {
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun askBattery() {
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    private fun openTtsSettings() {
+        try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+        catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refresh()
+    }
+}

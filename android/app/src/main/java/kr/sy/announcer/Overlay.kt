@@ -1,0 +1,218 @@
+package kr.sy.announcer
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+
+/** 카호스 앱 위에 떠 있는 안내방송 창 */
+@SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+class Overlay(private val svc: PlateService, private val prefs: Prefs) {
+
+    private val INK = Color.parseColor("#1D2733")
+    private val SUB = Color.parseColor("#5B6773")
+    private val wm = svc.getSystemService(WindowManager::class.java)
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, svc.resources.displayMetrics).toInt()
+    private fun round(color: Int, r: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(r).toFloat(); if (stroke > 0) setStroke(dp(stroke.toFloat()), strokeColor)
+    }
+
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = prefs.overlayX
+        y = prefs.overlayY
+    }
+
+    private val root = LinearLayout(svc).apply {
+        orientation = LinearLayout.VERTICAL
+        background = round(Color.parseColor("#F6F7F4"), 12f, 1, Color.parseColor("#C9CFC8"))
+        elevation = dp(10f).toFloat()
+        clipToOutline = true
+    }
+    private val title = TextView(svc).apply {
+        text = "대기실 안내방송"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    private val minBtn = TextView(svc).apply {
+        text = "–"; setTextColor(Color.parseColor("#CFD6DD")); textSize = 20f; gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(dp(40f), dp(36f))
+    }
+    private val header = LinearLayout(svc).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14f), dp(4f), dp(4f), dp(4f))
+        background = round(INK, 0f)
+        addView(title); addView(minBtn)
+    }
+    private val plateView = TextView(svc).apply {
+        gravity = Gravity.CENTER; setTextColor(INK); textSize = 30f; setTypeface(typeface, Typeface.BOLD)
+        background = round(Color.WHITE, 7f, 2, INK)
+        setPadding(dp(18f), dp(8f), dp(18f), dp(8f))
+    }
+    private val srcView = TextView(svc).apply { textSize = 12.5f; setTextColor(SUB); setPadding(dp(2f), dp(6f), 0, dp(4f)) }
+    private val chipRow = LinearLayout(svc).apply { orientation = LinearLayout.HORIZONTAL }
+    private val chipScroll = HorizontalScrollView(svc).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) }
+    private val autoBtn = TextView(svc).apply {
+        text = "자동 인식으로"; textSize = 12.5f; setTextColor(Color.parseColor("#1F5FA8")); setPadding(dp(2f), 0, 0, dp(4f))
+    }
+    private fun bigButton(label: String, color: Int) = Button(svc).apply {
+        text = label; textSize = 16f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
+        isAllCaps = false; stateListAnimator = null
+        background = round(color, 9f)
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(8f) }
+    }
+    private val doneBtn = bigButton("정비 완료 호출", Color.parseColor("#1F7A4D"))
+    private val checkBtn = bigButton("작업장 호출 (점검 안내)", Color.parseColor("#B35C00"))
+    private val stopBtn = Button(svc).apply {
+        text = "방송 멈추기"; textSize = 14f; setTextColor(Color.parseColor("#B3261E")); isAllCaps = false; stateListAnimator = null
+        background = round(Color.WHITE, 9f, 2, Color.parseColor("#B3261E"))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44f)).apply { topMargin = dp(8f) }
+        visibility = View.GONE
+    }
+    private val logView = TextView(svc).apply { textSize = 12.5f; setTextColor(SUB); setPadding(0, dp(8f), 0, 0) }
+    private val body = LinearLayout(svc).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
+        layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
+        addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll)
+        addView(doneBtn); addView(checkBtn); addView(stopBtn); addView(logView)
+    }
+
+    private var attached = false
+    private var visible = false
+    private var shownPlate: String? = "\u0000"
+    private var currentPlate: String? = null
+
+    private val statusListener: (String, Boolean) -> Unit = { msg, speaking ->
+        logView.text = msg
+        doneBtn.alpha = if (speaking) 0.45f else 1f
+        checkBtn.alpha = if (speaking) 0.45f else 1f
+        doneBtn.isEnabled = !speaking
+        checkBtn.isEnabled = !speaking
+        stopBtn.visibility = if (speaking) View.VISIBLE else View.GONE
+    }
+
+    init {
+        root.addView(header, LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(body)
+        applyMin()
+
+        doneBtn.setOnClickListener { svc.announce("done") }
+        checkBtn.setOnClickListener { svc.announce("check") }
+        stopBtn.setOnClickListener { Announcer.get(svc).stop() }
+        autoBtn.setOnClickListener { svc.backToAuto() }
+        minBtn.setOnClickListener {
+            prefs.overlayMin = !prefs.overlayMin
+            applyMin()
+        }
+        bindDrag()
+        Status.add(statusListener)
+    }
+
+    private fun applyMin() {
+        body.visibility = if (prefs.overlayMin) View.GONE else View.VISIBLE
+        minBtn.text = if (prefs.overlayMin) "+" else "–"
+        updateTitle()
+    }
+
+    private fun updateTitle() {
+        val p = currentPlate
+        title.text = if (prefs.overlayMin && p != null) "안내방송  ${Plates.pretty(p)}" else "대기실 안내방송"
+    }
+
+    private fun bindDrag() {
+        var sx = 0f; var sy = 0f; var px = 0; var py = 0; var moved = false
+        header.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; px = params.x; py = params.y; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - sx; val dy = e.rawY - sy
+                    if (abs(dx) > 8 || abs(dy) > 8) moved = true
+                    if (moved && attached) {
+                        params.x = (px + dx).toInt().coerceAtLeast(0)
+                        params.y = (py + dy).toInt().coerceAtLeast(0)
+                        wm.updateViewLayout(root, params)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) { prefs.overlayX = params.x; prefs.overlayY = params.y }
+                    else { prefs.overlayMin = !prefs.overlayMin; applyMin() }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun show() {
+        if (!attached) {
+            try { wm.addView(root, params); attached = true } catch (_: Exception) { return }
+        }
+        if (!visible) { root.visibility = View.VISIBLE; visible = true }
+    }
+
+    fun hide() {
+        if (attached && visible) { root.visibility = View.GONE; visible = false }
+    }
+
+    fun remove() {
+        Status.remove(statusListener)
+        if (attached) try { wm.removeView(root) } catch (_: Exception) {}
+        attached = false
+    }
+
+    fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean) {
+        currentPlate = plate
+        if (plate != shownPlate) {
+            shownPlate = plate
+            if (plate == null) {
+                plateView.text = "차번호 없음"; plateView.textSize = 18f; plateView.setTextColor(Color.parseColor("#97A1AA"))
+            } else {
+                plateView.text = Plates.pretty(plate); plateView.textSize = 30f; plateView.setTextColor(INK)
+                plateView.setBackgroundColor(Color.parseColor("#FFEAA0"))
+                plateView.postDelayed({ plateView.background = round(Color.WHITE, 7f, 2, INK) }, 600)
+            }
+        }
+        srcView.text = src
+        autoBtn.visibility = if (manual) View.VISIBLE else View.GONE
+
+        chipRow.removeAllViews()
+        if (candidates.size > 1) {
+            chipScroll.visibility = View.VISIBLE
+            for (c in candidates) {
+                val on = c == plate
+                chipRow.addView(TextView(svc).apply {
+                    text = Plates.pretty(c); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (on) Color.WHITE else INK)
+                    background = round(if (on) INK else Color.WHITE, 5f, 2, INK)
+                    setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { rightMargin = dp(6f); bottomMargin = dp(4f) }
+                    setOnClickListener { svc.chooseManual(c) }
+                })
+            }
+        } else {
+            chipScroll.visibility = View.GONE
+        }
+        updateTitle()
+    }
+}

@@ -1,0 +1,87 @@
+package kr.sy.announcer
+
+import android.content.Context
+import kotlin.random.Random
+
+class Prefs(ctx: Context) {
+    private val sp = ctx.applicationContext.getSharedPreferences("sy", Context.MODE_PRIVATE)
+
+    companion object {
+        const val PORT = 8765
+        const val DEF_DONE = "{차번호} 차량 고객님, 차량 정비가 완료되었습니다. 카운터로 와 주시기 바랍니다."
+        const val DEF_CHECK = "{차번호} 차량 고객님, 점검 결과를 안내해 드리겠습니다. 작업장으로 와 주시기 바랍니다."
+    }
+
+    var tplDone: String
+        get() = sp.getString("tplDone", DEF_DONE) ?: DEF_DONE
+        set(v) = sp.edit().putString("tplDone", v).apply()
+
+    var tplCheck: String
+        get() = sp.getString("tplCheck", DEF_CHECK) ?: DEF_CHECK
+        set(v) = sp.edit().putString("tplCheck", v).apply()
+
+    var repeat: Int
+        get() = sp.getInt("repeat", 2)
+        set(v) = sp.edit().putInt("repeat", v.coerceIn(1, 3)).apply()
+
+    var rate: Float
+        get() = sp.getFloat("rate", 1.0f)
+        set(v) = sp.edit().putFloat("rate", v).apply()
+
+    var chime: Boolean
+        get() = sp.getBoolean("chime", true)
+        set(v) = sp.edit().putBoolean("chime", v).apply()
+
+    /** PC가 방송을 보낼 때 맞춰야 하는 4자리 연결 코드 (손님 와이파이에서 장난 방지) */
+    val code: String
+        get() {
+            val c = sp.getString("code", null)
+            if (c != null) return c
+            val n = Random.nextInt(1000, 10000).toString()
+            sp.edit().putString("code", n).apply()
+            return n
+        }
+
+    /** 모든 앱 위에 항상 띄우기 (끄면 차번호가 보였던 앱에서만) */
+    var allApps: Boolean
+        get() = sp.getBoolean("allApps", false)
+        set(v) = sp.edit().putBoolean("allApps", v).apply()
+
+    /** 차번호가 감지된 앱 (카호스 앱) */
+    var targetPkg: String?
+        get() = sp.getString("targetPkg", null)
+        set(v) = sp.edit().putString("targetPkg", v).apply()
+
+    var overlayX: Int
+        get() = sp.getInt("ox", 40)
+        set(v) = sp.edit().putInt("ox", v).apply()
+
+    var overlayY: Int
+        get() = sp.getInt("oy", 200)
+        set(v) = sp.edit().putInt("oy", v).apply()
+
+    var overlayMin: Boolean
+        get() = sp.getBoolean("omin", false)
+        set(v) = sp.edit().putBoolean("omin", v).apply()
+
+    /** 방송을 이 기기 스피커로 낼지(false), 다른 기기(태블릿)로 보낼지(true) */
+    var forward: Boolean
+        get() = sp.getBoolean("fwd", false)
+        set(v) = sp.edit().putBoolean("fwd", v).apply()
+
+    var forwardHost: String
+        get() = sp.getString("fwdHost", "") ?: ""
+        set(v) = sp.edit().putString("fwdHost", v.trim()).apply()
+
+    var forwardCode: String
+        get() = sp.getString("fwdCode", "") ?: ""
+        set(v) = sp.edit().putString("fwdCode", v.trim()).apply()
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("luc", 0L)
+        set(v) = sp.edit().putLong("luc", v).apply()
+
+    var updateStatus: String
+        get() = sp.getString("ust", "") ?: ""
+        set(v) = sp.edit().putString("ust", v).apply()
+}
