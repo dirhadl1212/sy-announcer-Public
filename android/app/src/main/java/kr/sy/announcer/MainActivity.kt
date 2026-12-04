@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var notiRow: TextView
     private lateinit var notiBtn: Button
     private lateinit var linkView: TextView
+    private lateinit var ipBox: LinearLayout
     private lateinit var helperBtn: Button
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
@@ -124,8 +125,12 @@ class MainActivity : Activity() {
         outGroup.setOnCheckedChangeListener { _, id ->
             prefs.forward = id == 202
             fwdBox.visibility = if (prefs.forward) View.VISIBLE else View.GONE
+            ipBox.visibility = if (prefs.forward) View.GONE else View.VISIBLE
         }
 
+        ipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val mainCol = col
+        col = ipBox
         section("PC·휴대폰에서 이 기기로 방송하기")
         col.addView(small("스피커가 연결된 이 기기의 값입니다. PC 크롬 안내방송 설정(⚙)과 휴대폰 앱의 '태블릿으로 보내기'에 입력하세요. 같은 와이파이여야 합니다."))
         ipView = TextView(this).apply {
@@ -134,6 +139,8 @@ class MainActivity : Activity() {
             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
         }
         col.addView(ipView, lp(top = 8f))
+        col = mainCol
+        col.addView(ipBox)
 
         section("방송 문구")
         col.addView(small("{차번호} 자리에 차번호가 들어갑니다."))
@@ -303,7 +310,9 @@ class MainActivity : Activity() {
         helperBtn.visibility = if (Contact.isPhone(this) && !Contact.helperInstalled(this)) View.VISIBLE else View.GONE
 
         val ip = AnnounceService.localIp()
-        ipView.text = if (ip != null) "태블릿 주소  $ip\n연결 코드    ${prefs.code}"
+        // 휴대폰에서 '태블릿으로 보내기'를 쓰면 이 칸은 필요 없음 (헷갈리지 않게 숨김)
+        ipBox.visibility = if (prefs.forward) View.GONE else View.VISIBLE
+        ipView.text = if (ip != null) "이 기기 주소  $ip\n연결 코드     ${prefs.code}"
         else "와이파이에 연결되어 있지 않습니다\n연결 코드    ${prefs.code}"
 
         if (!Status.speaking) Announcer.get(this).reloadEngine()
