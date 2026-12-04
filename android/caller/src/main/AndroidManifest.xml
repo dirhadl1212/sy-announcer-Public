@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+
+    <!-- 같은 서명의 안내방송 앱만 전화 요청을 보낼 수 있음 -->
+    <permission android:name="kr.sy.announcer.permission.CALL" android:protectionLevel="signature" />
+    <uses-permission android:name="kr.sy.announcer.permission.CALL" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".CallReceiver"
+            android:exported="true"
+            android:permission="kr.sy.announcer.permission.CALL">
+            <intent-filter>
+                <action android:name="kr.sy.announcer.caller.CALL" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

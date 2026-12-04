@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var notiRow: TextView
     private lateinit var notiBtn: Button
     private lateinit var linkView: TextView
+    private lateinit var helperBtn: Button
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
     private lateinit var ipView: TextView
@@ -197,6 +198,10 @@ class MainActivity : Activity() {
         col.addView(small("카호스 화면에서 차번호와 함께 고객 전화번호를 찾아 플로팅 창에 보여 줍니다. 어느 기기에서 눌러도 전화와 문자는 사장님 휴대폰에서 나갑니다."))
         linkView = small("")
         col.addView(linkView, lp(top = 6f))
+        helperBtn = action("전화 도우미 설치") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/dirhadl1212/sy-announcer-Public/releases/latest/download/sy-caller.apk")))
+        }
+        col.addView(helperBtn, lp(top = 6f, h = 44f))
         col.addView(label("완료 문자 문구"))
         col.addView(edit(prefs.smsTemplate) { prefs.smsTemplate = it })
         col.addView(small("{차번호} 자리에 차번호가 들어갑니다. 문구는 휴대폰 앱의 것이 쓰입니다."))
@@ -286,14 +291,16 @@ class MainActivity : Activity() {
 
 
         linkView.text = when {
+            Contact.isPhone(this) && !Contact.helperInstalled(this) ->
+                "원터치 전화를 쓰려면 '전화 도우미' 앱을 설치하세요. (없으면 번호가 입력된 전화 화면이 열림)"
             Contact.isPhone(this) && prefs.forward && prefs.forwardHost.isNotBlank() ->
-                "이 휴대폰이 전화·문자 담당입니다. 태블릿·PC에서 누른 전화와 문자가 이 휴대폰으로 옵니다."
-            Contact.isPhone(this) -> "이 휴대폰에서 누른 전화·문자는 바로 나갑니다. 태블릿·PC에서도 쓰려면 위 '방송 스피커'를 '태블릿으로 보내기'로 설정하세요."
-            prefs.phoneHost.isNotBlank() && System.currentTimeMillis() - prefs.phoneSeen < 5 * 60 * 1000L ->
-                "✓ 전화·문자 담당 휴대폰 연결됨 (${prefs.phoneHost})"
-            prefs.phoneHost.isNotBlank() -> "휴대폰이 잠시 연결되지 않았습니다 (마지막 연결: ${java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(prefs.phoneSeen))})"
+                "✓ 이 휴대폰이 전화·문자 담당입니다. 태블릿·PC에서 누르면 이 휴대폰에서 바로 전화가 걸립니다."
+            Contact.isPhone(this) -> "이 휴대폰에서 누른 전화는 바로 걸립니다. 태블릿·PC에서도 쓰려면 위 '방송 스피커'를 '태블릿으로 보내기'로 설정하세요."
+            Contact.phoneOnline() -> "✓ 전화·문자 담당 휴대폰 연결됨 (${prefs.phoneHost})"
+            prefs.phoneSeen > 0 -> "휴대폰이 연결되어 있지 않습니다 (마지막 연결: ${java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(prefs.phoneSeen))})"
             else -> "아직 연결된 휴대폰이 없습니다. 휴대폰 앱에서 '태블릿으로 보내기'를 설정하면 자동으로 연결됩니다."
         }
+        helperBtn.visibility = if (Contact.isPhone(this) && !Contact.helperInstalled(this)) View.VISIBLE else View.GONE
 
         val ip = AnnounceService.localIp()
         ipView.text = if (ip != null) "태블릿 주소  $ip\n연결 코드    ${prefs.code}"

@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
  */
 class HttpServer(private val ctx: Context, private val port: Int) {
     private var server: ServerSocket? = null
-    private val pool = Executors.newFixedThreadPool(4)
+    private val pool = Executors.newFixedThreadPool(6)
     @Volatile private var running = false
 
     fun start() {
@@ -90,12 +90,12 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         Announcer.get(ctx).enqueue(kind, plate, "PC")
                         respond(sock, 200, JSONObject().put("ok", true))
                     }
-                    "/register" -> {
+                    "/inbox" -> {
+                        // 휴대폰이 '나한테 온 전화·문자 요청 있어?' 하고 물어봄 (최대 25초 대기)
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         prefs.phoneHost = sock.inetAddress.hostAddress ?: ""
-                        prefs.phoneCode = param("myCode")
                         prefs.phoneSeen = System.currentTimeMillis()
-                        respond(sock, 200, JSONObject().put("ok", true))
+                        respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takeInbox()))
                     }
                     "/call", "/sms" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))

@@ -52,7 +52,6 @@ class AnnounceService : Service() {
     private val updateTick = object : Runnable {
         override fun run() {
             Updater.checkInBackground(this@AnnounceService)
-            Contact.register(this@AnnounceService)
             handler.postDelayed(this, 60 * 1000L)
         }
     }
@@ -96,6 +95,7 @@ class AnnounceService : Service() {
         server = HttpServer(this, Prefs.PORT).also { it.start() }
         running = true
         handler.post(updateTick)
+        Contact.startPolling(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY

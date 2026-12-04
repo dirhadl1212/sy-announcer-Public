@@ -8,26 +8,36 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * 고객 전화 걸기 / 완료 문자 보내기.
- * 실제 전화·문자는 항상 휴대폰에서 나감.
- *  - 휴대폰에서 누르면: 번호가 입력된 전화 화면 / 문구가 채워진 문자 화면이 바로 열림
- *  - 태블릿·PC에서 누르면: 태블릿 → 휴대폰으로 전달 → 휴대폰에 알림, 누르면 같은 화면
+ * 고객 전화 걸기 / 완료 문자 보내기. 전화·문자는 항상 사장님 휴대폰에서 나감.
+ *
+ *  - 휴대폰에서 누르면: '전화 도우미' 앱이 바로 전화를 검 (없으면 번호가 입력된 전화 화면)
+ *  - 태블릿·PC에서 누르면: 태블릿이 요청을 보관 → 휴대폰이 태블릿에 계속 물어보다가 받아 감 → 바로 전화
+ *
+ * 삼성 보안이 '접근성 + 직접 전화 발신'이 한 앱에 같이 있으면 보이스피싱 앱으로 보고 설치를 막기 때문에
+ * 직접 발신은 접근성이 없는 작은 '전화 도우미' 앱이 맡는다.
  */
 object Contact {
     private const val CH = "call"
+    const val HELPER_PKG = "kr.sy.announcer.caller"
+    private const val HELPER_ACTION = "kr.sy.announcer.caller.CALL"
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
     fun isPhone(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
 
-    // 삼성·통신사 보안이 '접근성 + 전화/문자 직접 발신' 조합을 보이스피싱 앱으로 막기 때문에
-    // 전화는 번호가 입력된 전화 화면을, 문자는 문구가 채워진 문자 화면을 여는 방식으로 함 (발신 버튼만 누르면 됨)
-    private fun callIntent(phone: String): Intent =
+    fun helperInstalled(ctx: Context) = try {
+        ctx.packageManager.getPackageInfo(HELPER_PKG, 0); true
+    } catch (_: Exception) { false }
+
+    private fun dialIntent(phone: String): Intent =
         Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun smsIntent(phone: String, text: String): Intent =
@@ -36,110 +46,144 @@ object Contact {
 
     // ───────── 누른 쪽 ─────────
 
-    /** 플로팅 창·PC에서 '전화 걸기'를 누름 */
+    /** 플로팅 창에서 '전화'를 누름 */
     fun call(ctx: Context, plate: String?, phone: String) {
-        if (isPhone(ctx)) {
-            try { ctx.startActivity(callIntent(phone)) }
-            catch (_: Exception) { notifyCall(ctx, plate, phone) }
-            return
-        }
-        route(ctx, "call", plate, phone, "휴대폰으로 전화 연결을 보냈습니다. 휴대폰 알림을 누르세요.")
+        if (isPhone(ctx)) { callHere(ctx, plate, phone, pressedHere = true); return }
+        send(ctx, "call", plate, phone)
     }
 
-    /** '완료 문자 보내기'를 누름 */
+    /** '완료 문자'를 누름 */
     fun sms(ctx: Context, plate: String, phone: String) {
-        if (isPhone(ctx)) { openSms(ctx, plate, phone, fromHere = true); return }
-        route(ctx, "sms", plate, phone, "휴대폰에 '완료 문자' 알림을 보냈습니다. 눌러서 보내세요.")
+        if (isPhone(ctx)) { openSms(ctx, plate, phone, pressedHere = true); return }
+        send(ctx, "sms", plate, phone)
     }
 
-    /** 태블릿이면 등록된 휴대폰으로, 휴대폰 설정을 쓰는 기기면 태블릿으로 보냄 */
-    private fun route(ctx: Context, action: String, plate: String?, phone: String, okMsg: String) {
+    /** 태블릿이면 보관함에 넣고, 태블릿으로 보내는 기기면 태블릿에 보냄 */
+    private fun send(ctx: Context, action: String, plate: String?, phone: String) {
         val p = Prefs(ctx)
-        val (host, code) = when {
-            p.forward && p.forwardHost.isNotBlank() -> p.forwardHost to p.forwardCode
-            p.phoneHost.isNotBlank() -> p.phoneHost to p.phoneCode
-            else -> {
-                Status.post("연결된 휴대폰이 없습니다. 휴대폰 앱에서 '태블릿으로 보내기'를 설정하세요.", false)
-                return
+        if (p.forward && p.forwardHost.isNotBlank()) {
+            post(p.forwardHost, "/$action", JSONObject().put("code", p.forwardCode).put("plate", plate ?: "").put("phone", phone)) { status ->
+                Status.post(result(action, status), false)
             }
-        }
-        post(host, "/$action", JSONObject().put("code", code).put("plate", plate ?: "").put("phone", phone)) { ok, status ->
-            Status.post(
-                when {
-                    ok -> okMsg
-                    status == 403 -> "연결 코드가 맞지 않습니다."
-                    status == 409 -> "태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요."
-                    else -> "휴대폰(또는 태블릿)에 연결하지 못했습니다."
-                }, false
-            )
+        } else {
+            Status.post(result(action, handle(ctx, action, plate, phone)), false)
         }
     }
 
-    // ───────── 받는 쪽 (HttpServer에서 호출) ─────────
+    private fun result(action: String, status: Int) = when (status) {
+        200 -> if (action == "call") "휴대폰에서 전화를 겁니다." else "휴대폰에 '완료 문자' 알림을 보냈습니다."
+        403 -> "연결 코드가 맞지 않습니다."
+        409 -> "휴대폰이 연결되어 있지 않습니다. 휴대폰 앱이 켜져 있고 같은 와이파이인지 확인하세요."
+        else -> "태블릿에 연결하지 못했습니다."
+    }
 
-    /** /call, /sms 요청 처리. 반환: HTTP 상태 코드 */
+    // ───────── 태블릿: 휴대폰에 넘길 요청 보관함 ─────────
+
+    private val inbox = LinkedBlockingQueue<JSONObject>()
+    @Volatile var phoneSeen = 0L
+
+    fun phoneOnline() = System.currentTimeMillis() - phoneSeen < 70_000L
+
+    /** /call, /sms 요청 처리 (PC·휴대폰·태블릿 화면에서 온 것). 반환: HTTP 상태 코드 */
     fun handle(ctx: Context, action: String, plate: String?, phone: String): Int {
         if (isPhone(ctx)) {
-            if (action == "call") notifyCall(ctx, plate, phone) else openSms(ctx, plate ?: "", phone, fromHere = false)
+            if (action == "call") callHere(ctx, plate, phone, pressedHere = false)
+            else openSms(ctx, plate ?: "", phone, pressedHere = false)
             return 200
         }
-        // 태블릿: 등록된 휴대폰으로 넘김
-        val p = Prefs(ctx)
-        if (p.phoneHost.isBlank()) return 409
-        post(p.phoneHost, "/$action", JSONObject().put("code", p.phoneCode).put("plate", plate ?: "").put("phone", phone)) { ok, _ ->
-            if (!ok) Status.post("휴대폰에 연결하지 못했습니다. 휴대폰 앱이 켜져 있는지 확인하세요.", false)
-        }
+        if (!phoneOnline()) return 409
+        inbox.offer(JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone)
+            .put("at", System.currentTimeMillis()))
         return 200
     }
 
-    private fun notifyCall(ctx: Context, plate: String?, phone: String) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "고객 전화 연결", NotificationManager.IMPORTANCE_HIGH))
-        val pi = PendingIntent.getActivity(
-            ctx, phone.hashCode(), callIntent(phone),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val title = (if (!plate.isNullOrBlank()) "${Plates.pretty(plate)} 고객  " else "고객  ") + Phones.pretty(phone)
-        nm.notify(3, Notification.Builder(ctx, CH)
-            .setSmallIcon(android.R.drawable.sym_action_call)
-            .setContentTitle(title)
-            .setContentText("눌러서 전화 걸기")
-            .setContentIntent(pi)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_CALL)
-            .build())
+    /** 휴대폰이 /inbox로 물어보면 최대 25초 기다렸다가 요청을 넘김 (1분 넘은 요청은 버림) */
+    fun takeInbox(): JSONArray {
+        phoneSeen = System.currentTimeMillis()
+        val out = JSONArray()
+        val first = inbox.poll(25, TimeUnit.SECONDS)
+        phoneSeen = System.currentTimeMillis()
+        val list = mutableListOf<JSONObject>()
+        if (first != null) list.add(first)
+        inbox.drainTo(list)
+        for (j in list) if (System.currentTimeMillis() - j.optLong("at") < 60_000L) out.put(j)
+        return out
     }
 
-    /** 완료 문자: 문구가 채워진 문자 화면 열기 (휴대폰에서 누르면 바로, 태블릿·PC에서 오면 알림으로) */
-    private fun openSms(ctx: Context, plate: String, phone: String, fromHere: Boolean) {
+    // ───────── 휴대폰: 태블릿에 계속 물어보기 ─────────
+
+    @Volatile private var polling = false
+
+    fun startPolling(ctx: Context) {
+        if (polling) return
+        polling = true
+        val app = ctx.applicationContext
+        thread(name = "inbox", isDaemon = true) {
+            while (true) {
+                val p = Prefs(app)
+                if (!isPhone(app) || !p.forward || p.forwardHost.isBlank()) { Thread.sleep(5000); continue }
+                try {
+                    val c = URL(base(p.forwardHost) + "/inbox?code=" + java.net.URLEncoder.encode(p.forwardCode, "UTF-8"))
+                        .openConnection() as HttpURLConnection
+                    c.connectTimeout = 5000; c.readTimeout = 35_000
+                    val code = c.responseCode
+                    if (code == 200) {
+                        val arr = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("jobs") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val j = arr.getJSONObject(i)
+                            val ph = j.optString("phone")
+                            val pl = j.optString("plate").ifBlank { null }
+                            if (j.optString("action") == "call") callHere(app, pl, ph, pressedHere = false)
+                            else openSms(app, pl ?: "", ph, pressedHere = false)
+                        }
+                    } else Thread.sleep(5000)
+                    c.disconnect()
+                } catch (_: Exception) {
+                    Thread.sleep(3000)
+                }
+            }
+        }
+    }
+
+    // ───────── 휴대폰에서 실제로 전화·문자 ─────────
+
+    private fun callHere(ctx: Context, plate: String?, phone: String, pressedHere: Boolean) {
+        if (helperInstalled(ctx)) {
+            ctx.sendBroadcast(
+                Intent(HELPER_ACTION).setPackage(HELPER_PKG).putExtra("phone", phone)
+                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                "kr.sy.announcer.permission.CALL"
+            )
+            Status.post("${Phones.pretty(phone)} 전화 거는 중", false)
+            return
+        }
+        // 전화 도우미가 없으면: 여기서 누른 건 전화 화면, 다른 기기에서 온 건 알림
+        if (pressedHere) {
+            try { ctx.startActivity(dialIntent(phone)); return } catch (_: Exception) {}
+        }
+        notify(ctx, 3, dialIntent(phone), android.R.drawable.sym_action_call,
+            (if (!plate.isNullOrBlank()) "${Plates.pretty(plate)} 고객  " else "고객  ") + Phones.pretty(phone),
+            "눌러서 전화 걸기 (전화 도우미를 설치하면 바로 걸립니다)")
+    }
+
+    private fun openSms(ctx: Context, plate: String, phone: String, pressedHere: Boolean) {
         val text = Prefs(ctx).smsTemplate.replace("{차번호}", Plates.pretty(plate)).trim()
         val intent = smsIntent(phone, text)
-        if (fromHere) {
+        if (pressedHere) {
             try { ctx.startActivity(intent); Status.post("문자 화면을 열었습니다. 보내기를 누르세요.", false); return }
             catch (_: Exception) {}
         }
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "고객 전화 연결", NotificationManager.IMPORTANCE_HIGH))
-        val pi = PendingIntent.getActivity(
-            ctx, ("sms" + phone).hashCode(), intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        nm.notify(4, Notification.Builder(ctx, CH)
-            .setSmallIcon(android.R.drawable.sym_action_email)
-            .setContentTitle("${Plates.pretty(plate)} 고객  ${Phones.pretty(phone)}")
-            .setContentText("눌러서 완료 문자 보내기")
-            .setContentIntent(pi)
-            .setAutoCancel(true)
-            .build())
+        notify(ctx, 4, intent, android.R.drawable.sym_action_email,
+            "${Plates.pretty(plate)} 고객  ${Phones.pretty(phone)}", "눌러서 완료 문자 보내기")
     }
 
-    // ───────── 휴대폰 → 태블릿 등록 ─────────
-
-    /** 휴대폰이 1분마다 태블릿에 '나 여기 있다'고 알림 → 태블릿·PC에서 누른 전화·문자가 휴대폰으로 옴 */
-    fun register(ctx: Context) {
-        val p = Prefs(ctx)
-        if (!isPhone(ctx) || !p.forward || p.forwardHost.isBlank()) return
-        post(p.forwardHost, "/register", JSONObject().put("code", p.forwardCode).put("myCode", p.code)) { _, _ -> }
+    private fun notify(ctx: Context, id: Int, intent: Intent, icon: Int, title: String, text: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH, "고객 전화·문자", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(id, Notification.Builder(ctx, CH)
+            .setSmallIcon(icon).setContentTitle(title).setContentText(text)
+            .setContentIntent(pi).setAutoCancel(true).build())
     }
 
     private fun base(host: String): String {
@@ -147,7 +191,7 @@ object Contact {
         return if (h.contains(':')) "http://$h" else "http://$h:${Prefs.PORT}"
     }
 
-    private fun post(host: String, path: String, body: JSONObject, done: (Boolean, Int) -> Unit) {
+    private fun post(host: String, path: String, body: JSONObject, done: (Int) -> Unit) {
         thread {
             var status = 0
             try {
@@ -159,7 +203,7 @@ object Contact {
                 status = c.responseCode
                 c.disconnect()
             } catch (_: Exception) {}
-            done(status == 200, status)
+            done(status)
         }
     }
 }

@@ -13,7 +13,12 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
+    <!-- 같은 서명의 '전화 도우미' 앱에만 전화 요청을 보낼 수 있게 하는 권한 -->
+    <permission android:name="kr.sy.announcer.permission.CALL" android:protectionLevel="signature" />
+    <uses-permission android:name="kr.sy.announcer.permission.CALL" />
+
     <queries>
+        <package android:name="kr.sy.announcer.caller" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
