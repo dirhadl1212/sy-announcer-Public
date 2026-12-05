@@ -183,7 +183,7 @@ class PlateService : AccessibilityService() {
             return
         }
         lockUntil = System.currentTimeMillis() + 3000
-        if (prefs.forward) Remote.send(this, kind, p)
+        if (prefs.forward && !Contact.isSelf(prefs.forwardHost)) Remote.send(this, kind, p)
         else {
             AnnounceService.start(this)
             Announcer.get(this).enqueue(kind, p, "이 기기")

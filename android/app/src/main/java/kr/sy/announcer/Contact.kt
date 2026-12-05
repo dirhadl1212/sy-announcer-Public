@@ -61,21 +61,24 @@ object Contact {
     // ───────── 누른 쪽 ─────────
 
     /** 플로팅 창에서 '전화'를 누름 */
+    /** 이 기기에서 직접 전화·문자를 낼지: 담당 휴대폰이거나, 연결된 휴대폰 없이 혼자 쓰는 휴대폰 */
+    private fun dialsHere(ctx: Context) = isPhone(ctx) && (Prefs(ctx).forward || !phoneOnline())
+
     fun call(ctx: Context, plate: String?, phone: String) {
-        if (isPhone(ctx)) { callHere(ctx, plate, phone, pressedHere = true); return }
+        if (dialsHere(ctx)) { callHere(ctx, plate, phone, pressedHere = true); return }
         send(ctx, "call", plate, phone)
     }
 
     /** '완료 문자'를 누름 */
     fun sms(ctx: Context, plate: String, phone: String) {
-        if (isPhone(ctx)) { openSms(ctx, plate, phone, pressedHere = true); return }
+        if (dialsHere(ctx)) { openSms(ctx, plate, phone, pressedHere = true); return }
         send(ctx, "sms", plate, phone)
     }
 
     /** 태블릿이면 보관함에 넣고, 태블릿으로 보내는 기기면 태블릿에 보냄 */
     private fun send(ctx: Context, action: String, plate: String?, phone: String) {
         val p = Prefs(ctx)
-        if (p.forward && p.forwardHost.isNotBlank()) {
+        if (p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
             post(p.forwardHost, "/$action", JSONObject().put("code", p.forwardCode).put("plate", plate ?: "").put("phone", phone)) { status ->
                 Status.post(result(action, status), false)
             }
@@ -100,6 +103,12 @@ object Contact {
 
     /** /call, /sms 요청 처리 (PC·휴대폰·태블릿 화면에서 온 것). 반환: HTTP 상태 코드 */
     fun handle(ctx: Context, action: String, plate: String?, phone: String): Int {
+        // 담당 휴대폰이 연결돼 있으면 항상 그쪽으로 (LTE 태블릿이어도 태블릿에서 걸지 않음)
+        if (!Prefs(ctx).forward && phoneOnline()) {
+            inbox.offer(JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone)
+                .put("at", System.currentTimeMillis()))
+            return 200
+        }
         if (isPhone(ctx)) {
             if (action == "call") callHere(ctx, plate, phone, pressedHere = false)
             else openSms(ctx, plate ?: "", phone, pressedHere = false)
@@ -135,7 +144,7 @@ object Contact {
         thread(name = "inbox", isDaemon = true) {
             while (true) {
                 val p = Prefs(app)
-                if (!isPhone(app) || !p.forward || p.forwardHost.isBlank()) { Thread.sleep(5000); continue }
+                if (!isPhone(app) || !p.forward || p.forwardHost.isBlank() || isSelf(p.forwardHost)) { Thread.sleep(5000); continue }
                 try {
                     val c = URL(base(p.forwardHost) + "/inbox?code=" + java.net.URLEncoder.encode(p.forwardCode, "UTF-8"))
                         .openConnection() as HttpURLConnection
@@ -219,6 +228,12 @@ object Contact {
         nm.notify(id, Notification.Builder(ctx, CH)
             .setSmallIcon(icon).setContentTitle(title).setContentText(text)
             .setContentIntent(pi).setAutoCancel(true).build())
+    }
+
+    /** 입력한 '태블릿 주소'가 사실 이 기기 자신의 주소인지 */
+    fun isSelf(host: String): Boolean {
+        val h = host.removePrefix("http://").removePrefix("https://").substringBefore('/').substringBefore(':')
+        return h == AnnounceService.localIp() || h == "127.0.0.1" || h == "localhost"
     }
 
     private fun base(host: String): String {
