@@ -382,8 +382,10 @@
   function render() {
     const p = currentPlate();
     curPhone = detectPhone(p);
-    $.phonerow.hidden = !curPhone;
-    if (curPhone) $.phone.textContent = prettyPhone(curPhone);
+    // 차번호만 있으면 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 차번호로 찾음)
+    $.phonerow.hidden = !p;
+    $.phone.textContent = curPhone ? prettyPhone(curPhone) : '연락처에서 찾기';
+    $.phone.style.color = curPhone ? '' : 'var(--sub)';
     if (p !== lastShown) {
       $.plate.textContent = p ? pretty(p) : '차번호 없음';
       $.plate.classList.toggle('empty', !p);
@@ -658,14 +660,15 @@
         if (settings.output === 'tablet') remote('stop');
       } else if (act === 'call' || act === 'sms') {
         const plate = currentPlate();
-        if (!curPhone) return setLog('이 차량의 전화번호를 찾지 못했습니다.', true);
+        if (!plate) return setLog('차번호가 없습니다.', true);
         if (!String(settings.tabletHost || '').trim()) {
           $.cfg.hidden = false;
           return setLog(TABLET_ERR.nohost, true);
         }
         setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : '휴대폰으로 완료 문자 요청 중…');
-        remote(act, { plate, phone: curPhone }).then((r) => {
-          if (r && r.ok) setLog(act === 'call' ? `${prettyPhone(curPhone)} 휴대폰 알림을 누르면 전화가 연결됩니다.` : `${nowTime()}  ${prettyPhone(curPhone)} 완료 문자 요청함`);
+        const who = curPhone ? prettyPhone(curPhone) : `${pretty(plate)} (연락처)`;
+        remote(act, { plate, phone: curPhone || '' }).then((r) => {
+          if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.` : `${nowTime()}  ${who} 완료 문자 보냄`);
           else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
           else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
         });

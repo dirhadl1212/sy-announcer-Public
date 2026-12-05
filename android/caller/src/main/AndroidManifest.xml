@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- 같은 서명의 안내방송 앱만 전화 요청을 보낼 수 있음 -->
     <permission android:name="kr.sy.announcer.permission.CALL" android:protectionLevel="signature" />

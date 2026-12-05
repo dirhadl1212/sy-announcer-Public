@@ -10,19 +10,29 @@ import android.os.Build
 import android.os.Bundle
 import android.telecom.TelecomManager
 import android.telephony.SmsManager
+import android.widget.Toast
 
 /** 안내방송 앱이 보낸 번호로 바로 전화를 걸거나 완료 문자를 보낸다 */
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val phone = intent.getStringExtra("phone")?.filter(Char::isDigit) ?: return
-        if (phone.length !in 9..11 || !phone.startsWith("0")) return
         val sms = intent.action == "kr.sy.announcer.caller.SMS"
-        val perm = if (sms) Manifest.permission.SEND_SMS else Manifest.permission.CALL_PHONE
-        if (context.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+        val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
+        var phone = intent.getStringExtra("phone")?.filter(Char::isDigit).orEmpty()
+        val perms = mutableListOf(if (sms) Manifest.permission.SEND_SMS else Manifest.permission.CALL_PHONE)
+        if (phone.isEmpty()) perms.add(Manifest.permission.READ_CONTACTS)
+        if (perms.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             // 권한이 아직 없으면 도우미 화면을 열어 허용하게 함
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
+        if (phone.isEmpty()) {
+            // 화면에 번호가 없으면 휴대폰 연락처에서 차번호로 찾기
+            phone = ContactLookup.find(context, plate) ?: run {
+                Toast.makeText(context, "연락처에서 $plate 차량을 찾지 못했습니다.\n연락처 이름에 차번호를 넣어 두세요.", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        if (phone.length !in 9..11 || !phone.startsWith("0")) return
         if (sms) {
             val text = intent.getStringExtra("text")?.trim().orEmpty()
             if (text.isEmpty()) return

@@ -100,9 +100,10 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                     "/call", "/sms" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val phone = param("phone").filter(Char::isDigit)
-                        if (!Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
                         val plate = Plates.normalize(param("plate")).takeIf { Plates.isPlate(it) }
-                        if (path == "/sms" && plate == null) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
+                        // 번호가 없으면 차번호로 휴대폰 연락처에서 찾음
+                        if (phone.isNotEmpty() && !Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
+                        if (plate == null && (path == "/sms" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
                         val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone)
                         respond(sock, st, JSONObject().put("ok", st == 200))
                     }

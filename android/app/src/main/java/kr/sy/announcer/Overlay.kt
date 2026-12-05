@@ -204,8 +204,10 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean, phone: String?) {
         currentPlate = plate
-        if (phone != null) {
-            phoneView.text = Phones.pretty(phone)
+        // 차번호만 있으면 전화·문자 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 찾음)
+        if (plate != null) {
+            phoneView.text = if (phone != null) Phones.pretty(phone) else "연락처에서 찾기"
+            phoneView.setTextColor(if (phone != null) INK else SUB)
             phoneRow.visibility = View.VISIBLE
         } else phoneRow.visibility = View.GONE
         if (plate != shownPlate) {

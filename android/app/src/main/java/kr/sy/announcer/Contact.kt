@@ -170,14 +170,22 @@ object Contact {
 
     // ───────── 휴대폰에서 실제로 전화·문자 ─────────
 
+    /** 번호가 비어 있으면 '휴대폰 연락처에서 차번호로 찾기' */
+    private fun who(plate: String?, phone: String) =
+        if (phone.isNotBlank()) Phones.pretty(phone) else "${Plates.pretty(plate)} (연락처에서 찾음)"
+
     private fun callHere(ctx: Context, plate: String?, phone: String, pressedHere: Boolean) {
         if (helperInstalled(ctx)) {
             ctx.sendBroadcast(
-                Intent(HELPER_ACTION).setPackage(HELPER_PKG).putExtra("phone", phone)
+                Intent(HELPER_ACTION).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate ?: "")
                     .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
                 "kr.sy.announcer.permission.CALL"
             )
-            Status.post("${Phones.pretty(phone)} 전화 거는 중", false)
+            Status.post("${who(plate, phone)} 전화 거는 중", false)
+            return
+        }
+        if (phone.isBlank()) {
+            Status.post("화면에 전화번호가 없습니다. 연락처에서 찾으려면 '전화·문자 도우미'를 설치하세요.", false)
             return
         }
         // 전화 도우미가 없으면: 여기서 누른 건 전화 화면, 다른 기기에서 온 건 알림
@@ -198,18 +206,22 @@ object Contact {
             synchronized(recentSms) {
                 val last = recentSms[key]
                 if (last != null && now - last < 10 * 60 * 1000L) {
-                    Status.post("${Phones.pretty(phone)} 에는 10분 안에 이미 완료 문자를 보냈습니다.", false)
+                    Status.post("${who(plate, phone)} 에는 10분 안에 이미 완료 문자를 보냈습니다.", false)
                     return
                 }
                 recentSms[key] = now
             }
             ctx.sendBroadcast(
-                Intent(HELPER_SMS).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("text", text)
+                Intent(HELPER_SMS).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate).putExtra("text", text)
                     .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
                 "kr.sy.announcer.permission.CALL"
             )
             val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-            Status.post("$t  ${Phones.pretty(phone)} 완료 문자 보냄", false)
+            Status.post("$t  ${who(plate, phone)} 완료 문자 보냄", false)
+            return
+        }
+        if (phone.isBlank()) {
+            Status.post("화면에 전화번호가 없습니다. 연락처에서 찾으려면 '전화·문자 도우미'를 설치하세요.", false)
             return
         }
         val intent = smsIntent(phone, text)

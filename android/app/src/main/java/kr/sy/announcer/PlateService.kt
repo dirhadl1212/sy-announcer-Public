@@ -164,15 +164,15 @@ class PlateService : AccessibilityService() {
         overlay?.update(p, src, auto.candidates, manualPlate != null, currentPhone)
     }
 
+    // 화면에 전화번호가 없으면 빈 번호로 보냄 → 휴대폰 연락처에서 차번호로 찾음
     fun callCustomer() {
-        val ph = currentPhone ?: return Status.post("이 차량의 전화번호를 찾지 못했습니다.", false)
-        Contact.call(this, currentPlate, ph)
+        val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
+        Contact.call(this, p, currentPhone ?: "")
     }
 
     fun smsCustomer() {
         val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
-        val ph = currentPhone ?: return Status.post("이 차량의 전화번호를 찾지 못했습니다.", false)
-        Contact.sms(this, p, ph)
+        Contact.sms(this, p, currentPhone ?: "")
     }
 
     /** 플로팅 창 버튼에서 호출 */
