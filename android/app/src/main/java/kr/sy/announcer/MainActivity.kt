@@ -189,6 +189,9 @@ class MainActivity : Activity() {
         col.addView(voiceRow, lp(top = 6f))
         col.addView(small("더 자연스러운 목소리: 음성 엔진을 'Samsung TTS' 또는 'Google 음성 인식 및 합성'으로 고르고, 한국어 음성 데이터를 받아 두세요. 바꾼 뒤 이 화면으로 돌아오면 바로 적용됩니다."))
 
+        col.addView(label("안내방송만 블루투스 스피커로 (삼성 태블릿)"))
+        col.addView(small("유튜브·알림 같은 다른 소리는 태블릿에서 나오고 안내방송만 스피커로 나가게 하려면:\n설정 → 소리 및 진동 → 별도 앱 사운드 → 켜기 → 앱: '대기실 안내방송' 선택 → 오디오 기기: 블루투스 스피커 선택"))
+
         section("플로팅 창")
         col.addView(Switch(this).apply {
             text = "모든 앱 위에 항상 띄우기"; textSize = 15f; isChecked = prefs.allApps

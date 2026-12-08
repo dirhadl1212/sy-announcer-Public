@@ -2,6 +2,9 @@ package kr.sy.announcer
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Bundle
@@ -113,6 +116,8 @@ class Announcer private constructor(private val ctx: Context) : TextToSpeech.OnI
         gen++
         queue.clear()
         try { tts?.stop() } catch (_: Exception) {}
+        try { player?.stop() } catch (_: Exception) {}
+        playDone?.countDown()
         try { track?.stop() } catch (_: Exception) {}
         Status.post("방송을 멈췄습니다.", false)
     }
@@ -160,22 +165,73 @@ class Announcer private constructor(private val ctx: Context) : TextToSpeech.OnI
         while (left > 0 && g == gen) { Thread.sleep(50); left -= 50 }
     }
 
+    /**
+     * 음성을 파일로 만든 뒤 '이 앱'이 직접 재생.
+     * (음성 엔진이 직접 말하면 소리가 음성 엔진 앱 소리로 잡혀서,
+     *  삼성 '별도 앱 사운드'로 이 앱만 블루투스 스피커로 보내는 설정이 안 먹음)
+     */
     private fun speakBlocking(text: String) {
         val t = tts ?: return
         val id = UUID.randomUUID().toString()
+        val file = java.io.File(ctx.cacheDir, "announce.wav")
         val latch = CountDownLatch(1)
+        var ok = false
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { if (utteranceId == id) latch.countDown() }
+            override fun onDone(utteranceId: String?) { if (utteranceId == id) { ok = true; latch.countDown() } }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) { if (utteranceId == id) latch.countDown() }
             override fun onError(utteranceId: String?, errorCode: Int) { if (utteranceId == id) latch.countDown() }
             override fun onStop(utteranceId: String?, interrupted: Boolean) { if (utteranceId == id) latch.countDown() }
         })
         t.setSpeechRate(prefs.rate)
-        t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
-        latch.await(60, TimeUnit.SECONDS)
+        file.delete()
+        t.synthesizeToFile(text, Bundle(), file, id)
+        latch.await(30, TimeUnit.SECONDS)
+        if (!ok || !file.exists() || file.length() < 1000) {
+            // 파일로 만들기를 지원하지 않는 음성 엔진이면 예전처럼 직접 말하기
+            val l2 = CountDownLatch(1)
+            val id2 = UUID.randomUUID().toString()
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { if (utteranceId == id2) l2.countDown() }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { if (utteranceId == id2) l2.countDown() }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) { if (utteranceId == id2) l2.countDown() }
+            })
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id2)
+            l2.await(60, TimeUnit.SECONDS)
+            return
+        }
+        val done = CountDownLatch(1)
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(media)
+            mp.setDataSource(file.absolutePath)
+            mp.setOnCompletionListener { done.countDown() }
+            mp.setOnErrorListener { _, _, _ -> done.countDown(); true }
+            mp.prepare()
+            bluetoothOut()?.let { mp.setPreferredDevice(it) }
+            player = mp
+            playDone = done
+            mp.start()
+            done.await(60, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        } finally {
+            player = null
+            try { mp.release() } catch (_: Exception) {}
+        }
     }
+
+    @Volatile private var player: MediaPlayer? = null
+    @Volatile private var playDone: CountDownLatch? = null
+
+    /** 연결된 블루투스 스피커가 있으면 이 앱 소리는 그쪽으로 */
+    private fun bluetoothOut(): AudioDeviceInfo? = try {
+        ctx.getSystemService(AudioManager::class.java)
+            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+    } catch (_: Exception) { null }
 
     // ───────── 딩-동-댕-동 차임 (약 3.5초, 블루투스 스피커 깨우기 겸용) ─────────
     private val RATE = 44100
@@ -229,6 +285,7 @@ class Announcer private constructor(private val ctx: Context) : TextToSpeech.OnI
                 .setBufferSizeInBytes(pcm.size * 2)
                 .build()
             tr.write(pcm, 0, pcm.size)
+            bluetoothOut()?.let { tr.setPreferredDevice(it) }
             track = tr
             tr.play()
             sleepUnless(3300, g)
