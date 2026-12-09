@@ -15,6 +15,7 @@ import android.widget.Toast
 /** 안내방송 앱이 보낸 번호로 바로 전화를 걸거나 완료 문자를 보낸다 */
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "kr.sy.announcer.caller.SAVE") return saveContact(context, intent)
         val sms = intent.action == "kr.sy.announcer.caller.SMS"
         val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
         var phone = intent.getStringExtra("phone")?.filter(Char::isDigit).orEmpty()
@@ -27,8 +28,9 @@ class CallReceiver : BroadcastReceiver() {
         }
         if (phone.isEmpty()) {
             // 화면에 번호가 없으면 휴대폰 연락처에서 차번호로 찾기
-            phone = ContactLookup.find(context, plate) ?: run {
-                Toast.makeText(context, "연락처에서 $plate 차량을 찾지 못했습니다.\n연락처 이름에 차번호를 넣어 두세요.", Toast.LENGTH_LONG).show()
+            phone = ContactLookup.find(context, plate, intent.getStringExtra("info").orEmpty()) ?: run {
+                val n = CarName.contactName(intent.getStringExtra("info").orEmpty(), plate) ?: plate
+                Toast.makeText(context, "연락처에서 $n 을(를) 찾지 못했습니다.", Toast.LENGTH_LONG).show()
                 return
             }
         }
@@ -45,5 +47,27 @@ class CallReceiver : BroadcastReceiver() {
             context.getSystemService(TelecomManager::class.java)
                 .placeCall(Uri.fromParts("tel", phone, null), Bundle())
         }
+    }
+
+    /** 카호스에서 본 고객을 연락처에 자동 저장 (권한이 없으면 조용히 넘어감 — 화면을 갑자기 띄우지 않음) */
+    private fun saveContact(context: Context, intent: Intent) {
+        val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
+        val phone = intent.getStringExtra("phone")?.filter(Char::isDigit).orEmpty()
+        if (plate.isEmpty() || phone.length !in 10..11 || !phone.startsWith("01")) return
+        if (listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+                .any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return
+        val pending = goAsync()
+        Thread {
+            try {
+                val r = ContactSaver.save(context, plate, phone, intent.getStringExtra("info").orEmpty())
+                if (r is ContactSaver.Result.Saved) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(context, "연락처 저장: ${r.name}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }

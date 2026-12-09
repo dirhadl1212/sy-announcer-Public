@@ -31,6 +31,7 @@ object Contact {
     const val HELPER_PKG = "kr.sy.announcer.caller"
     private const val HELPER_ACTION = "kr.sy.announcer.caller.CALL"
     private const val HELPER_SMS = "kr.sy.announcer.caller.SMS"
+    private const val HELPER_SAVE = "kr.sy.announcer.caller.SAVE"
     private val recentSms = HashMap<String, Long>()
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
@@ -64,27 +65,44 @@ object Contact {
     /** 이 기기에서 직접 전화·문자를 낼지: 담당 휴대폰이거나, 연결된 휴대폰 없이 혼자 쓰는 휴대폰 */
     private fun dialsHere(ctx: Context) = isPhone(ctx) && (Prefs(ctx).forward || !phoneOnline())
 
-    fun call(ctx: Context, plate: String?, phone: String) {
-        if (dialsHere(ctx)) { callHere(ctx, plate, phone, pressedHere = true); return }
-        send(ctx, "call", plate, phone)
+    fun call(ctx: Context, plate: String?, phone: String, info: String = "") {
+        if (dialsHere(ctx)) { callHere(ctx, plate, phone, info, pressedHere = true); return }
+        send(ctx, "call", plate, phone, info)
     }
 
     /** '완료 문자'를 누름 */
-    fun sms(ctx: Context, plate: String, phone: String) {
-        if (dialsHere(ctx)) { openSms(ctx, plate, phone, pressedHere = true); return }
-        send(ctx, "sms", plate, phone)
+    fun sms(ctx: Context, plate: String, phone: String, info: String = "") {
+        if (dialsHere(ctx)) { openSms(ctx, plate, phone, info, pressedHere = true); return }
+        send(ctx, "sms", plate, phone, info)
+    }
+
+    /** 카호스에서 고객(차번호+휴대폰 번호)을 보면 휴대폰 연락처에 자동 저장 (조용히, 같은 고객은 한 번만) */
+    private val savedKeys = HashSet<String>()
+    fun save(ctx: Context, plate: String, phone: String, info: String) {
+        if (!phone.startsWith("01") || phone.length !in 10..11) return
+        synchronized(savedKeys) { if (!savedKeys.add("$plate/$phone")) return }
+        if (dialsHere(ctx)) { saveHere(ctx, plate, phone, info); return }
+        send(ctx, "save", plate, phone, info, quiet = true)
     }
 
     /** 태블릿이면 보관함에 넣고, 태블릿으로 보내는 기기면 태블릿에 보냄 */
-    private fun send(ctx: Context, action: String, plate: String?, phone: String) {
+    private fun send(ctx: Context, action: String, plate: String?, phone: String, info: String, quiet: Boolean = false) {
         val p = Prefs(ctx)
         if (p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
-            post(p.forwardHost, "/$action", JSONObject().put("code", p.forwardCode).put("plate", plate ?: "").put("phone", phone)) { status ->
-                Status.post(result(action, status), false)
+            post(p.forwardHost, "/$action", JSONObject().put("code", p.forwardCode).put("plate", plate ?: "").put("phone", phone).put("info", info)) { status ->
+                if (!quiet) Status.post(result(action, status), false)
+                if (action == "save" && status != 200) forget(plate, phone)
             }
         } else {
-            Status.post(result(action, handle(ctx, action, plate, phone)), false)
+            val st = handle(ctx, action, plate, phone, info)
+            if (!quiet) Status.post(result(action, st), false)
+            if (action == "save" && st != 200) forget(plate, phone)
         }
+    }
+
+    /** 저장 요청이 휴대폰까지 못 갔으면 다음에 다시 보내게 */
+    private fun forget(plate: String?, phone: String) {
+        synchronized(savedKeys) { savedKeys.remove("$plate/$phone") }
     }
 
     private fun result(action: String, status: Int) = when (status) {
@@ -102,22 +120,28 @@ object Contact {
     fun phoneOnline() = System.currentTimeMillis() - phoneSeen < 70_000L
 
     /** /call, /sms 요청 처리 (PC·휴대폰·태블릿 화면에서 온 것). 반환: HTTP 상태 코드 */
-    fun handle(ctx: Context, action: String, plate: String?, phone: String): Int {
+    fun handle(ctx: Context, action: String, plate: String?, phone: String, info: String = ""): Int {
+        val job = JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone).put("info", info)
         // 담당 휴대폰이 연결돼 있으면 항상 그쪽으로 (LTE 태블릿이어도 태블릿에서 걸지 않음)
         if (!Prefs(ctx).forward && phoneOnline()) {
-            inbox.offer(JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone)
-                .put("at", System.currentTimeMillis()))
+            inbox.offer(job.put("at", System.currentTimeMillis()))
             return 200
         }
         if (isPhone(ctx)) {
-            if (action == "call") callHere(ctx, plate, phone, pressedHere = false)
-            else openSms(ctx, plate ?: "", phone, pressedHere = false)
+            doHere(ctx, action, plate, phone, info)
             return 200
         }
         if (!phoneOnline()) return 409
-        inbox.offer(JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone)
-            .put("at", System.currentTimeMillis()))
+        inbox.offer(job.put("at", System.currentTimeMillis()))
         return 200
+    }
+
+    private fun doHere(ctx: Context, action: String, plate: String?, phone: String, info: String) {
+        when (action) {
+            "call" -> callHere(ctx, plate, phone, info, pressedHere = false)
+            "sms" -> openSms(ctx, plate ?: "", phone, info, pressedHere = false)
+            "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
+        }
     }
 
     /** 휴대폰이 /inbox로 물어보면 최대 25초 기다렸다가 요청을 넘김 (1분 넘은 요청은 버림) */
@@ -154,10 +178,8 @@ object Contact {
                         val arr = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("jobs") ?: JSONArray()
                         for (i in 0 until arr.length()) {
                             val j = arr.getJSONObject(i)
-                            val ph = j.optString("phone")
-                            val pl = j.optString("plate").ifBlank { null }
-                            if (j.optString("action") == "call") callHere(app, pl, ph, pressedHere = false)
-                            else openSms(app, pl ?: "", ph, pressedHere = false)
+                            doHere(app, j.optString("action"), j.optString("plate").ifBlank { null },
+                                j.optString("phone"), j.optString("info"))
                         }
                     } else Thread.sleep(5000)
                     c.disconnect()
@@ -174,10 +196,19 @@ object Contact {
     private fun who(plate: String?, phone: String) =
         if (phone.isNotBlank()) Phones.pretty(phone) else "${Plates.pretty(plate)} (연락처에서 찾음)"
 
-    private fun callHere(ctx: Context, plate: String?, phone: String, pressedHere: Boolean) {
+    private fun saveHere(ctx: Context, plate: String, phone: String, info: String) {
+        if (!helperInstalled(ctx)) return
+        ctx.sendBroadcast(
+            Intent(HELPER_SAVE).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate).putExtra("info", info)
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+            "kr.sy.announcer.permission.CALL"
+        )
+    }
+
+    private fun callHere(ctx: Context, plate: String?, phone: String, info: String, pressedHere: Boolean) {
         if (helperInstalled(ctx)) {
             ctx.sendBroadcast(
-                Intent(HELPER_ACTION).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate ?: "")
+                Intent(HELPER_ACTION).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate ?: "").putExtra("info", info)
                     .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
                 "kr.sy.announcer.permission.CALL"
             )
@@ -197,7 +228,7 @@ object Contact {
             "눌러서 전화 걸기 (전화 도우미를 설치하면 바로 걸립니다)")
     }
 
-    private fun openSms(ctx: Context, plate: String, phone: String, pressedHere: Boolean) {
+    private fun openSms(ctx: Context, plate: String, phone: String, info: String, pressedHere: Boolean) {
         val text = Prefs(ctx).smsTemplate.replace("{차번호}", Plates.pretty(plate)).trim()
         if (helperInstalled(ctx)) {
             // 같은 고객에게 10분 안에 두 번 보내지 않음 (실수로 여러 번 눌러도 안전)
@@ -212,7 +243,7 @@ object Contact {
                 recentSms[key] = now
             }
             ctx.sendBroadcast(
-                Intent(HELPER_SMS).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate).putExtra("text", text)
+                Intent(HELPER_SMS).setPackage(HELPER_PKG).putExtra("phone", phone).putExtra("plate", plate).putExtra("text", text).putExtra("info", info)
                     .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
                 "kr.sy.announcer.permission.CALL"
             )

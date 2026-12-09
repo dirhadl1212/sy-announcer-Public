@@ -97,6 +97,15 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         prefs.phoneSeen = System.currentTimeMillis()
                         respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takeInbox()))
                     }
+                    "/save" -> {
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val phone = param("phone").filter(Char::isDigit)
+                        val plate = Plates.normalize(param("plate"))
+                        if (!Plates.isPlate(plate) || !phone.startsWith("01") || !Phones.isPhone(phone))
+                            return respond(sock, 400, JSONObject().put("ok", false))
+                        Contact.save(ctx, plate, phone, param("info").take(2000))
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
                     "/call", "/sms" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val phone = param("phone").filter(Char::isDigit)
@@ -104,7 +113,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         // 번호가 없으면 차번호로 휴대폰 연락처에서 찾음
                         if (phone.isNotEmpty() && !Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
                         if (plate == null && (path == "/sms" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
-                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone)
+                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, param("info").take(2000))
                         respond(sock, st, JSONObject().put("ok", st == 200))
                     }
                     "/stop" -> {

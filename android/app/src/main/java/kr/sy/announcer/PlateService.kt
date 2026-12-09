@@ -35,6 +35,24 @@ class PlateService : AccessibilityService() {
     val currentPlate: String? get() = manualPlate ?: auto.plate ?: heldPlate
     private var toks: List<Tok> = emptyList()
     private var phoneFor = HashMap<String, String>() // 차번호 → 마지막으로 확인된 전화번호
+    private var screen = "" // 지금 화면 글 전체 (띄어쓰기는 한 칸으로) — 차 이름 찾기용
+
+    /** 차번호 주변 글 (연락처 이름에 쓸 차 이름을 도우미가 여기서 찾음) */
+    fun snippet(p: String): String {
+        val re = Regex(p.toCharArray().joinToString("\\s?") { Regex.escape(it.toString()) })
+        val r = re.find(screen)?.range ?: return ""
+        return screen.substring(maxOf(0, r.first - 300), minOf(screen.length, r.last + 1 + 300))
+    }
+
+    /** 차번호 바로 뒤(없으면 앞)에 붙어 나온 번호만 — 자동 저장은 이렇게 확실할 때만 */
+    private val adjacentPhone: String?
+        get() {
+            val p = currentPlate ?: return null
+            val i = toks.indexOfFirst { it.isPlate && it.v == p }
+            if (i < 0) return null
+            return toks.drop(i + 1).takeWhile { !(it.isPlate && it.v != p) }.firstOrNull { !it.isPlate }?.v
+                ?: toks.take(i).takeLastWhile { !(it.isPlate && it.v != p) }.lastOrNull { !it.isPlate }?.v
+        }
 
     /** 지금 차량의 고객 전화번호: 같은 화면에서 그 차번호 바로 뒤(없으면 앞)에 나온 번호 */
     val currentPhone: String?
@@ -98,8 +116,9 @@ class PlateService : AccessibilityService() {
         val all = LinkedHashSet<String>()
         val sel = LinkedHashSet<String>()
         val seq = ArrayList<Tok>()
-        walk(root, false, all, sel, seq, intArrayOf(0), 0)
-        if (seq.isNotEmpty()) toks = seq
+        val text = StringBuilder()
+        walk(root, false, all, sel, seq, intArrayOf(0), 0, text)
+        if (seq.isNotEmpty()) { toks = seq; screen = text.toString().replace(Regex("\\s+"), " ") }
 
         if (all.isNotEmpty() && prefs.targetPkg != pkg) {
             // 차번호가 처음 보인 앱(카호스)을 기억해 그 앱에서만 창을 띄움
@@ -130,13 +149,15 @@ class PlateService : AccessibilityService() {
 
     private fun walk(
         n: AccessibilityNodeInfo, inSel: Boolean,
-        all: MutableSet<String>, sel: MutableSet<String>, seq: MutableList<Tok>, count: IntArray, depth: Int
+        all: MutableSet<String>, sel: MutableSet<String>, seq: MutableList<Tok>, count: IntArray, depth: Int,
+        text: StringBuilder
     ) {
         if (count[0]++ > 4000 || depth > 80) return
         if (!n.isVisibleToUser) return
         val s = inSel || n.isSelected || n.isChecked
         val texts = listOfNotNull(n.text, n.contentDescription)
         for (t in texts) {
+            if (text.length < 200_000) text.append(t).append('\n')
             val ps = Plates.find(t)
             all.addAll(ps)
             if (s) sel.addAll(ps)
@@ -147,7 +168,7 @@ class PlateService : AccessibilityService() {
         }
         for (i in 0 until n.childCount) {
             val c = try { n.getChild(i) } catch (_: Exception) { null } ?: continue
-            walk(c, s, all, sel, seq, count, depth + 1)
+            walk(c, s, all, sel, seq, count, depth + 1, text)
         }
     }
 
@@ -162,17 +183,31 @@ class PlateService : AccessibilityService() {
             else -> "화면에서 차번호를 찾지 못했습니다."
         }
         overlay?.update(p, src, auto.candidates, manualPlate != null, currentPhone)
+        scheduleSave(p)
+    }
+
+    // 같은 차량·번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (잠깐 스친 화면은 저장 안 함)
+    private var saveKey: String? = null
+    private fun scheduleSave(p: String?) {
+        val ph = adjacentPhone
+        val key = if (p != null && ph != null && ph.startsWith("01")) "$p/$ph" else null
+        if (key == saveKey) return
+        saveKey = key
+        if (key == null) return
+        handler.postDelayed({
+            if (saveKey == key && currentPlate == p && adjacentPhone == ph) Contact.save(this, p!!, ph!!, snippet(p))
+        }, 3000)
     }
 
     // 화면에 전화번호가 없으면 빈 번호로 보냄 → 휴대폰 연락처에서 차번호로 찾음
     fun callCustomer() {
         val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
-        Contact.call(this, p, currentPhone ?: "")
+        Contact.call(this, p, currentPhone ?: "", snippet(p))
     }
 
     fun smsCustomer() {
         val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
-        Contact.sms(this, p, currentPhone ?: "")
+        Contact.sms(this, p, currentPhone ?: "", snippet(p))
     }
 
     /** 플로팅 창 버튼에서 호출 */

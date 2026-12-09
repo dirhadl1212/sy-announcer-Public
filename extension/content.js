@@ -46,6 +46,8 @@
     return out.sort((a, b) => a.i - b.i);
   }
   const phoneFor = {};
+  let phoneStrong = false; // 차번호 바로 옆에 붙은 번호인지 (자동 저장은 이때만)
+  let lastText = '';
   /** 이 차량 고객 전화번호: 같은 화면에서 그 차번호 바로 뒤(없으면 앞)에 나온 번호 */
   function detectPhone(plate) {
     if (!plate) return null;
@@ -70,15 +72,21 @@
         for (const f of d.querySelectorAll('input,textarea,select')) if (isVisible(f)) text += '\n' + readEl(f);
       }
     }
+    lastText = text;
     const t = tokens(text);
     const i = t.findIndex((x) => x.p && x.v === plate);
     let found = null;
+    phoneStrong = false;
     if (i >= 0) {
       for (let k = i + 1; k < t.length; k++) {
         if (t[k].p && t[k].v !== plate) break;
         if (!t[k].p) { found = t[k].v; break; }
       }
-      if (!found) for (let k = i - 1; k >= 0; k--) if (!t[k].p) { found = t[k].v; break; }
+      if (!found) for (let k = i - 1; k >= 0; k--) {
+        if (t[k].p && t[k].v !== plate) break;
+        if (!t[k].p) { found = t[k].v; break; }
+      }
+      phoneStrong = !!found;
     }
     if (!found) {
       const ph = uniq(t.filter((x) => !x.p).map((x) => x.v));
@@ -378,10 +386,37 @@
     'area-empty': '지정한 영역에 차번호가 없습니다.',
   };
 
+  /** 차번호 주변 글 (휴대폰 도우미가 여기서 차 이름을 찾아 연락처 이름을 만듦: K3 0474 등) */
+  function snippet(p) {
+    const s = String(lastText || '').replace(/\s+/g, ' ');
+    const re = new RegExp([...p].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s?'));
+    const m = re.exec(s);
+    return m ? s.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300) : '';
+  }
+
+  // 같은 차량·휴대폰 번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (같은 고객은 한 번만)
+  const savedKeys = new Set();
+  let saveKey = null;
+  function scheduleSave(p) {
+    const ph = p && phoneStrong && curPhone && curPhone.startsWith('01') ? curPhone : null;
+    const key = ph ? `${p}/${ph}` : null;
+    if (key === saveKey) return;
+    saveKey = key;
+    if (!key || savedKeys.has(key) || !String(settings.tabletHost || '').trim()) return;
+    setTimeout(() => {
+      if (saveKey !== key || savedKeys.has(key)) return;
+      savedKeys.add(key);
+      remote('save', { plate: p, phone: ph, info: snippet(p) }).then((r) => {
+        if (!r || !r.ok) savedKeys.delete(key);
+      });
+    }, 3000);
+  }
+
   let curPhone = null;
   function render() {
     const p = currentPlate();
     curPhone = detectPhone(p);
+    scheduleSave(p);
     // 차번호만 있으면 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 차번호로 찾음)
     $.phonerow.hidden = !p;
     $.phone.textContent = curPhone ? prettyPhone(curPhone) : '연락처에서 찾기';
@@ -667,7 +702,7 @@
         }
         setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : '휴대폰으로 완료 문자 요청 중…');
         const who = curPhone ? prettyPhone(curPhone) : `${pretty(plate)} (연락처)`;
-        remote(act, { plate, phone: curPhone || '' }).then((r) => {
+        remote(act, { plate, phone: curPhone || '', info: snippet(plate) }).then((r) => {
           if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.` : `${nowTime()}  ${who} 완료 문자 보냄`);
           else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
           else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);

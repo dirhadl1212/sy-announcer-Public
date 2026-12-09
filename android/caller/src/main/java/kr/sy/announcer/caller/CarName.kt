@@ -1,0 +1,100 @@
+package kr.sy.announcer.caller
+
+/**
+ * 연락처 이름 만들기 — 사장님이 원래 저장하던 방식 그대로.
+ *   K3 0474, DN8 1866, QM6 2127   (차 이름이 숫자로 끝나면 한 칸 띄움)
+ *   스파크1883, 쏘렌토0907, 모닝5561 (그 밖에는 붙여 씀)
+ *   AD1842, LF0544, TL0395, HG4304  (세대 코드가 있으면 코드만)
+ *   쏘렌토R0180, 니로HEV2117, 포터EV2326, 스포R0706
+ * '더 뉴', '올 뉴', '디 올 뉴' 같은 앞 수식어와 회사 이름은 뺀다.
+ *
+ * 카호스 화면에서 차번호 주변 글(snippet)을 받아, 차번호에 가장 가까운 차 이름을 찾는다.
+ */
+object CarName {
+    private val MODELS = listOf(
+        // 현대
+        "아반떼", "쏘나타", "소나타", "그랜저", "그랜져", "투싼", "싼타페", "산타페", "팰리세이드", "코나", "베뉴", "캐스퍼",
+        "스타렉스", "스타리아", "포터", "아이오닉5", "아이오닉6", "아이오닉", "i30", "i40", "엑센트", "베르나", "벨로스터",
+        "에쿠스", "제네시스", "맥스크루즈", "베라크루즈", "트라제", "테라칸", "갤로퍼", "마이티", "쏠라티", "넥쏘", "리베로", "ix35", "ix",
+        "G70", "G80", "G90", "GV60", "GV70", "GV80", "EQ900",
+        // 기아
+        "모닝", "레이", "K3", "K5", "K7", "K8", "K9", "니로", "셀토스", "스포티지", "쏘렌토", "모하비", "카니발", "쏘울",
+        "스토닉", "스팅어", "봉고3", "봉고", "뉴카렌스", "카렌스", "오피러스", "로체", "포르테", "프라이드", "EV3", "EV6", "EV9",
+        "타스만", "레이EV",
+        // 쉐보레(GM)
+        "스파크", "마티즈", "아베오", "크루즈", "말리부", "트랙스", "트레일블레이저", "올란도", "캡티바", "윈스톰", "임팔라",
+        "라세티", "젠트라", "토스카", "다마스", "라보", "이쿼녹스", "콜로라도", "트래버스",
+        // 르노
+        "SM3", "SM5", "SM6", "SM7", "QM3", "QM5", "QM6", "XM3", "아르카나", "그랑콜레오스", "클리오",
+        // 쌍용·KG
+        "티볼리", "코란도스포츠", "코란도", "렉스턴스포츠", "렉스턴", "무쏘", "체어맨", "토레스", "액티언", "카이런", "로디우스",
+    ).sortedByDescending { it.length }
+
+    /** 이 코드가 차 이름 뒤에 붙어 있으면 코드만 씀 (아반떼 AD → AD) */
+    private val GEN = listOf(
+        "CN7", "DN8", "GN7", "NX4", "NQ5", "MX5", "MQ4", "AD", "MD", "HD", "LF", "YF", "NF", "EF",
+        "HG", "IG", "TL", "LM", "DM", "TM", "CM", "BH", "DH", "QL", "TG", "UM", "SL", "JF", "TF"
+    )
+
+    private val ALIAS = mapOf("소나타" to "쏘나타", "그랜져" to "그랜저", "산타페" to "싼타페")
+
+    /** 차번호 주변 글에서 짧은 차 이름 (못 찾으면 null) */
+    fun shortModel(snippet: String, plate: String): String? {
+        val s = snippet.replace(Regex("\\s+"), " ")
+        if (s.isBlank()) return null
+        val plateAt = plateRange(s, plate)
+        val center = plateAt?.first ?: (s.length / 2)
+        var best: Pair<Int, String>? = null // (거리, 모델)
+        var bestAt = -1
+        val taken = ArrayList<IntRange>() // 긴 이름이 차지한 자리 (트레일블레이저 안의 '레이' 제외)
+        for (m in MODELS) {
+            var i = s.indexOf(m, ignoreCase = true)
+            while (i >= 0) {
+                val before = if (i > 0) s[i - 1] else ' '
+                val after = s.getOrElse(i + m.length) { ' ' }
+                // K3 가 SK3 · K30 같은 글 안에 들어 있는 경우는 제외
+                val okBefore = !(m[0].isLetterOrDigit() && m[0].code < 128 && before.code < 128 && before.isLetterOrDigit())
+                val okAfter = !(m.last().isDigit() && after.isDigit())
+                // 차번호 안의 글자(예: 83레4472 의 '레')와 겹치는 건 제외
+                val inPlate = plateAt != null && i <= plateAt.last && i + m.length > plateAt.first
+                val range = i until i + m.length
+                val inLonger = taken.any { it.first <= range.first && range.last <= it.last }
+                if (okBefore && okAfter && !inPlate) taken.add(range)
+                if (okBefore && okAfter && !inPlate && !inLonger) {
+                    val d = kotlin.math.abs(i - center)
+                    if (best == null || d < best.first || (d == best.first && m.length > best.second.length)) {
+                        best = d to m; bestAt = i
+                    }
+                }
+                i = s.indexOf(m, i + 1, ignoreCase = true)
+            }
+        }
+        val (_, raw) = best ?: return null
+        val model = ALIAS[raw] ?: raw
+        var rest = s.substring(bestAt + raw.length).trimStart(' ', '(', '[', '-', '_', '/')
+        if (model == "포터" || model == "봉고") rest = rest.removePrefix("2").removePrefix("II").trimStart(' ', '(')
+
+        GEN.firstOrNull { rest.startsWith(it, ignoreCase = true) && !rest.getOrElse(it.length) { ' ' }.isLetterOrDigit() }
+            ?.let { return it.uppercase() }
+        return when {
+            rest.startsWith("하이브리드") || rest.startsWith("HEV", true) || rest.startsWith("HYBRID", true) -> model + "HEV"
+            model == "스포티지" && rest.startsWith("R", true) && !rest.getOrElse(1) { ' ' }.isLetter() -> "스포R"
+            model == "쏘렌토" && rest.startsWith("R", true) && !rest.getOrElse(1) { ' ' }.isLetter() -> "쏘렌토R"
+            model == "포터" && rest.startsWith("EV", true) -> "포터EV"
+            else -> model
+        }
+    }
+
+    /** 글 안에서 차번호 자리 (83머 4472 처럼 띄어 쓴 것도) */
+    private fun plateRange(s: String, plate: String): IntRange? {
+        val re = Regex(plate.toCharArray().joinToString("\\s?") { Regex.escape(it.toString()) })
+        return re.find(s)?.range
+    }
+
+    /** 연락처 이름. 차 이름을 못 찾으면 null (엉뚱한 이름으로 저장하지 않음) */
+    fun contactName(snippet: String, plate: String): String? {
+        val last4 = Regex("(\\d{4})$").find(plate)?.value ?: return null
+        val m = shortModel(snippet, plate) ?: return null
+        return if (m.last().isDigit()) "$m $last4" else "$m$last4"
+    }
+}
