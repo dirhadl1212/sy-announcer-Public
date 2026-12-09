@@ -30,10 +30,19 @@ object CarName {
         "티볼리", "코란도스포츠", "코란도", "렉스턴스포츠", "렉스턴", "무쏘", "체어맨", "토레스", "액티언", "카이런", "로디우스",
     ).sortedByDescending { it.length }
 
-    /** 이 코드가 차 이름 뒤에 붙어 있으면 코드만 씀 (아반떼 AD → AD) */
-    private val GEN = listOf(
-        "CN7", "DN8", "GN7", "NX4", "NQ5", "MX5", "MQ4", "AD", "MD", "HD", "LF", "YF", "NF", "EF",
-        "HG", "IG", "TL", "LM", "DM", "TM", "CM", "BH", "DH", "QL", "TG", "UM", "SL", "JF", "TF"
+    /**
+     * 사장님이 세대 코드로 부르는 차 → 코드만 씀. 카호스는 "싼타페 더 프라임 (DM)" 처럼 괄호에 코드를 붙임.
+     * (쏘렌토 UM·MQ4, K5 DL3, G80 DH 처럼 여기 없는 건 차 이름 그대로)
+     */
+    private val GEN = mapOf(
+        "아반떼" to setOf("AD", "MD", "HD", "CN7", "XD"),
+        "쏘나타" to setOf("LF", "YF", "NF", "EF", "DN8"),
+        "그랜저" to setOf("HG", "IG", "TG", "GN7"),
+        "투싼" to setOf("TL", "NX4"),
+        "싼타페" to setOf("DM", "TM", "MX5", "CM"),
+        "제네시스" to setOf("BH", "DH"),
+        "에쿠스" to setOf("VI"),
+        "스포티지" to setOf("QL"),
     )
 
     private val ALIAS = mapOf("소나타" to "쏘나타", "그랜져" to "그랜저", "산타페" to "싼타페")
@@ -71,11 +80,18 @@ object CarName {
         }
         val (_, raw) = best ?: return null
         val model = ALIAS[raw] ?: raw
-        var rest = s.substring(bestAt + raw.length).trimStart(' ', '(', '[', '-', '_', '/')
-        if (model == "포터" || model == "봉고") rest = rest.removePrefix("2").removePrefix("II").trimStart(' ', '(')
+        var rest = s.substring(bestAt + raw.length).trimStart(' ', '[', '-', '_', '/')
+        if (model == "포터" || model == "봉고") rest = rest.removePrefix("2").removePrefix("II").removePrefix("Ⅱ").trimStart()
 
-        GEN.firstOrNull { rest.startsWith(it, ignoreCase = true) && !rest.getOrElse(it.length) { ' ' }.isLetterOrDigit() }
-            ?.let { return it.uppercase() }
+        // 세대 코드: 바로 뒤(아반떼 AD) 또는 그 차 이름 칸의 괄호 안(LF 쏘나타 (LF), 스포티지 더 볼드 (QL))
+        val codes = GEN[model].orEmpty()
+        val head = rest.substringBefore(')').take(30) // 이 차 이름 칸만 (다음 칸으로 넘어가지 않게)
+        val words = Regex("[A-Za-z0-9]+").findAll(head).map { it.value.uppercase() }.toList()
+        // 카호스는 "LF 쏘나타 (LF)" 처럼 코드를 앞에 쓰기도 함
+        val before = s.substring(maxOf(0, bestAt - 5), bestAt).trim().uppercase()
+        (words.firstOrNull { it in codes } ?: codes.firstOrNull { before.endsWith(it) })?.let { return it }
+        if (model == "투싼" && rest.startsWith("ix", true)) return "ix"
+        rest = rest.trimStart('(')
         return when {
             rest.startsWith("하이브리드") || rest.startsWith("HEV", true) || rest.startsWith("HYBRID", true) -> model + "HEV"
             model == "스포티지" && rest.startsWith("R", true) && !rest.getOrElse(1) { ' ' }.isLetter() -> "스포R"
