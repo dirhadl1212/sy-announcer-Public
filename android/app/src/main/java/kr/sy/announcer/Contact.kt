@@ -103,8 +103,16 @@ object Contact {
         val last = asked[plate]
         if (last != null && now - last < 60_000L) return
         asked[plate] = now
-        if (dialsHere(ctx)) { lookupHere(ctx, plate, info); return }
-        send(ctx, "lookup", plate, "", info, quiet = true)
+        if (dialsHere(ctx)) {
+            if (!helperInstalled(ctx) || helperOutdated(ctx)) {
+                Status.post("연락처에서 찾으려면 '전화·문자 도우미'를 새 버전으로 업데이트하세요.", false); return
+            }
+            lookupHere(ctx, plate, info)
+        } else send(ctx, "lookup", plate, "", info, quiet = true)
+        // 10초 안에 답이 없으면 알려 줌
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!found.containsKey(plate)) Status.post("휴대폰이 연락처 찾기에 답하지 않습니다. 휴대폰의 안내방송 앱과 '전화·문자 도우미'를 둘 다 새 버전으로 업데이트하세요.", false)
+        }, 10_000L)
     }
 
     private fun lookupHere(ctx: Context, plate: String, info: String) {
@@ -120,6 +128,8 @@ object Contact {
     fun onFound(ctx: Context, plate: String, phone: String, strong: Boolean) {
         found[plate] = phone to strong
         onFoundListener?.invoke()
+        Status.post(if (phone.isEmpty()) "${Plates.pretty(plate)}: 휴대폰 연락처에도 번호가 없습니다."
+            else "${Plates.pretty(plate)}: 휴대폰 연락처에서 ${Phones.pretty(phone)} 찾음", false)
         // 휴대폰이면 태블릿에도 알려 줌 (태블릿·PC 플로팅 창에 표시)
         val p = Prefs(ctx)
         if (isPhone(ctx) && p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {

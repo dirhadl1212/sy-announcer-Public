@@ -421,12 +421,23 @@
     if (looked[p] && Date.now() - looked[p] < 60000) return;
     looked[p] = Date.now();
     remote('lookup', { plate: p, info: snippet(p) }).then((r) => {
-      if (!r || !r.ok || !r.answered) { delete looked[p]; return; }
-      if (!r.phone) return;
+      const here = currentPlate() === p;
+      if (!r || !r.ok) {
+        delete looked[p];
+        if (here) setLog(TABLET_ERR[r && r.reason] || '연락처 찾기: 태블릿에 연결하지 못했습니다.', true);
+        return;
+      }
+      if (!r.answered) {
+        delete looked[p];
+        if (here) setLog("휴대폰이 연락처 찾기에 답하지 않습니다. 휴대폰의 안내방송 앱과 '전화·문자 도우미'를 둘 다 새 버전으로 업데이트하세요. (태블릿 앱도 새 버전이어야 함)", true);
+        return;
+      }
+      if (!r.phone) { if (here) setLog(`${pretty(p)}: 휴대폰 연락처에도 번호가 없습니다.`); return; }
       contactFor[p] = r.phone;
-      if (currentPlate() === p) {
+      if (here) {
         render();
-        setLog(`${pretty(p)} 휴대폰 연락처에서 ${prettyPhone(r.phone)} 찾음`);
+        setLog(r.strong ? `${pretty(p)} 휴대폰 연락처에서 ${prettyPhone(r.phone)} 찾음`
+          : `${pretty(p)} 연락처에서 ${prettyPhone(r.phone)} 찾음 (뒤 4자리만 맞아서 카호스에는 등록 안 함)`);
       }
       // 연락처 이름이 확실히 맞을 때만(K3 0474 · 차번호 전체) 카호스에 등록
       if (r.strong) { strongFor[p] = true; registerInCarhos(p, r.phone); }
@@ -612,6 +623,8 @@
     code: '연결 코드가 맞지 않습니다. 태블릿 앱에 나온 4자리를 확인하세요.',
     offline: '태블릿에 연결하지 못했습니다. 태블릿 앱이 켜져 있고 같은 와이파이인지 확인하세요.',
     error: '태블릿이 방송 요청을 받지 못했습니다.',
+    old: '태블릿 안내방송 앱이 옛 버전입니다. 태블릿에서 업데이트하세요.',
+    nophone: '태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.',
   };
   function remote(action, extra = {}) {
     return chrome.runtime

@@ -119,6 +119,7 @@ async function remote({ action, host, code, kind, plate, phone, info }) {
     const j = await res.json().catch(() => ({}));
     if (res.status === 403) return { ok: false, reason: 'code' };
     if (res.status === 409) return { ok: false, reason: 'nophone' };
+    if (res.status === 404) return { ok: false, reason: 'old' };
     if (!res.ok) return { ok: false, reason: 'error' };
     return { ok: true, ...j };
   } catch {
