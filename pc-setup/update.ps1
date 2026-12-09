@@ -23,9 +23,13 @@ try {
     $selfNew = Join-Path $env:TEMP 'sy-update-new.ps1'
     Invoke-WebRequest -Uri $selfUrl -OutFile $selfNew -UseBasicParsing
     if ((Get-FileHash $selfNew).Hash -ne (Get-FileHash $PSCommandPath).Hash) { Copy-Item $selfNew $PSCommandPath -Force }
+    # run through wscript so no console window flashes on screen every 3 minutes
+    $vbs = 'C:\sy-announcer-updater\run-hidden.vbs'
+    $vbsText = 'CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -File C:\sy-announcer-updater\update.ps1", 0, False'
+    if (-not (Test-Path $vbs) -or (Get-Content $vbs -Raw).Trim() -ne $vbsText) { Set-Content -Path $vbs -Value $vbsText -Encoding ASCII }
     $task = schtasks /Query /TN "SY-Announcer-Update" /XML 2>$null | Out-String
-    if ($task -and $task -notmatch 'PT3M') {
-      schtasks /Create /TN "SY-Announcer-Update" /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\sy-announcer-updater\update.ps1" /SC MINUTE /MO 3 /F | Out-Null
+    if ($task -and ($task -notmatch 'PT3M' -or $task -notmatch 'wscript')) {
+      schtasks /Create /TN "SY-Announcer-Update" /TR "wscript.exe //B //Nologo C:\sy-announcer-updater\run-hidden.vbs" /SC MINUTE /MO 3 /F | Out-Null
     }
   } catch {}
 
