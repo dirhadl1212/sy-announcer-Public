@@ -556,6 +556,13 @@
     const ok = buttons().reverse().find((b) => /^(수정|저장|추가|등록)$/.test(btnText(b)));
     if (!ok || ok.disabled) return fail('등록 버튼을 누를 수 없습니다.');
     ok.click();
+    // 카호스가 "차량 주인이 바뀌었나요?"를 물으면 항상 '기존 고객 정보 수정' (차주 변경은 사장님이 직접)
+    for (let i = 0; i < 12; i++) {
+      await sleepMs(150);
+      const keep = [...document.querySelectorAll('button')].find((b) => btnText(b) === '기존 고객 정보 수정' && isVisible(b));
+      if (keep) { keep.click(); break; }
+      if (!document.contains(dlg) || !isVisible(dlg)) break;
+    }
     await sleepMs(900);
     restore();
     if (document.contains(dlg) && isVisible(dlg)) { setLog('카호스에 전화번호를 넣지 못했습니다. 직접 확인하세요.', true); return; }
