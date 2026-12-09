@@ -147,7 +147,9 @@ object Contact {
     /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
     fun lookupBlocking(ctx: Context, plate: String, info: String): Found? {
         val old = found[plate]
-        if (old != null && !old.stale) return old
+        // PC 화면에는 차 이름이 잘 보이므로, 전에 '못 찾음'이었으면 PC 글로 다시 찾아봄
+        if (old != null && !old.stale && old.phone.isNotEmpty()) return old
+        if (old != null && old.phone.isEmpty()) found.remove(plate)
         asked.remove(plate)
         lookup(ctx, plate, info)
         val until = System.currentTimeMillis() + 10_000L
