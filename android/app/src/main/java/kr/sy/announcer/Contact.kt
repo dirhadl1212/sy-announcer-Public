@@ -167,6 +167,51 @@ object Contact {
         return null
     }
 
+    // ───────── 연락처 저장 결과 (휴대폰 도우미 → 안내방송 앱 알림, 태블릿·PC 플로팅 창) ─────────
+
+    private val saveResults = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun saveMessage(plate: String, kind: String, name: String) = when (kind) {
+        "saved" -> "연락처 저장 성공: $name"
+        "exists" -> "${Plates.pretty(plate)}: 이미 연락처에 있는 번호라 저장 안 함 ($name)"
+        "nomodel" -> "${Plates.pretty(plate)}: 화면에서 차 이름을 못 찾아 연락처 저장 안 함"
+        else -> "${Plates.pretty(plate)}: 연락처 저장 실패"
+    }
+
+    fun onSaved(ctx: Context, plate: String, phone: String, kind: String, name: String) {
+        val msg = saveMessage(plate, kind, name)
+        saveResults["$plate/$phone"] = msg
+        Status.post(msg, false)
+        val p = Prefs(ctx)
+        if (isPhone(ctx)) {
+            // 휴대폰: 안내방송 앱 알림
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel("saved", "연락처 저장", NotificationManager.IMPORTANCE_DEFAULT))
+            nm.notify(("saved$plate").hashCode(), Notification.Builder(ctx, "saved")
+                .setSmallIcon(if (kind == "saved") android.R.drawable.ic_menu_save else android.R.drawable.ic_dialog_info)
+                .setContentTitle(if (kind == "saved") "연락처 저장 성공" else "연락처 저장 안 함")
+                .setContentText(msg).setAutoCancel(true).build())
+            // 태블릿에도 알려 줌 (태블릿·PC 플로팅 창에 표시)
+            if (p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
+                post(p.forwardHost, "/saved", JSONObject().put("code", p.forwardCode).put("plate", plate)
+                    .put("phone", phone).put("kind", kind).put("name", name)) {}
+            }
+        }
+    }
+
+    /** PC가 저장을 요청했을 때: 결과가 올 때까지 최대 12초 기다림 */
+    fun saveBlocking(ctx: Context, plate: String, phone: String, info: String): String? {
+        val k = "$plate/$phone"
+        saveResults.remove(k)
+        save(ctx, plate, phone, info)
+        val until = System.currentTimeMillis() + 12_000L
+        while (System.currentTimeMillis() < until) {
+            saveResults[k]?.let { return it }
+            Thread.sleep(250)
+        }
+        return null
+    }
+
     /** 태블릿이면 보관함에 넣고, 태블릿으로 보내는 기기면 태블릿에 보냄 */
     private fun send(ctx: Context, action: String, plate: String?, phone: String, info: String, quiet: Boolean = false) {
         val p = Prefs(ctx)

@@ -97,6 +97,14 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         prefs.phoneSeen = System.currentTimeMillis()
                         respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takeInbox()))
                     }
+                    "/saved" -> {
+                        // 휴대폰이 연락처 저장 결과를 알려 줌
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val plate = Plates.normalize(param("plate"))
+                        if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
+                        Contact.onSaved(ctx, plate, param("phone").filter(Char::isDigit), param("kind"), param("name").take(60))
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
                     "/found" -> {
                         // 휴대폰이 연락처에서 찾은 번호를 알려 줌
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
@@ -123,8 +131,8 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         val plate = Plates.normalize(param("plate"))
                         if (!Plates.isPlate(plate) || !phone.startsWith("01") || !Phones.isPhone(phone))
                             return respond(sock, 400, JSONObject().put("ok", false))
-                        Contact.save(ctx, plate, phone, param("info").take(3000))
-                        respond(sock, 200, JSONObject().put("ok", true))
+                        val msg = Contact.saveBlocking(ctx, plate, phone, param("info").take(3000))
+                        respond(sock, 200, JSONObject().put("ok", true).put("msg", msg ?: ""))
                     }
                     "/call", "/sms" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))

@@ -10,6 +10,11 @@ class FoundReceiver : BroadcastReceiver() {
         val plate = Plates.normalize(intent.getStringExtra("plate").orEmpty())
         val phone = intent.getStringExtra("phone").orEmpty().filter(Char::isDigit)
         if (!Plates.isPlate(plate)) return
+        if (intent.action == "kr.sy.announcer.SAVED") {
+            Contact.onSaved(context.applicationContext, plate, phone,
+                intent.getStringExtra("kind").orEmpty(), intent.getStringExtra("name").orEmpty())
+            return
+        }
         Contact.onFound(context.applicationContext, plate, phone, intent.getBooleanExtra("strong", false),
             intent.getStringExtra("name").orEmpty())
     }

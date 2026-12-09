@@ -411,6 +411,7 @@
       savedKeys.set(key, Date.now());
       remote('save', { plate: p, phone: ph, info: snippet(p) }).then((r) => {
         if (!r || !r.ok) savedKeys.delete(key);
+        else if (r.msg) setLog(`${nowTime()}  ${r.msg}`);
       });
     }, 3000);
   }

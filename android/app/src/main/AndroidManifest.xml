@@ -76,6 +76,7 @@
             android:permission="kr.sy.announcer.permission.CALL">
             <intent-filter>
                 <action android:name="kr.sy.announcer.FOUND" />
+                <action android:name="kr.sy.announcer.SAVED" />
             </intent-filter>
         </receiver>
 

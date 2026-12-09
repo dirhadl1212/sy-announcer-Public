@@ -61,15 +61,19 @@ class CallReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val r = ContactSaver.save(context, plate, phone, intent.getStringExtra("info").orEmpty())
-                val msg = when (r) {
-                    is ContactSaver.Result.Saved -> "연락처 저장: ${r.name}"
-                    is ContactSaver.Result.Exists -> "연락처에 이미 있는 번호라 저장 안 함 (${r.name})"
-                    ContactSaver.Result.NoModel -> "화면에서 차 이름을 못 찾아 연락처 저장 안 함 ($plate)"
-                    ContactSaver.Result.Failed -> "연락처 저장 실패 ($plate)"
+                val (kind, name) = when (r) {
+                    is ContactSaver.Result.Saved -> "saved" to r.name
+                    is ContactSaver.Result.Exists -> "exists" to r.name
+                    ContactSaver.Result.NoModel -> "nomodel" to ""
+                    ContactSaver.Result.Failed -> "failed" to ""
                 }
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                }
+                // 결과는 안내방송 앱이 알림·플로팅 창으로 보여 줌
+                context.sendBroadcast(
+                    Intent("kr.sy.announcer.SAVED").setPackage("kr.sy.announcer")
+                        .putExtra("plate", plate).putExtra("phone", phone).putExtra("kind", kind).putExtra("name", name)
+                        .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                    "kr.sy.announcer.permission.CALL"
+                )
             } finally {
                 pending.finish()
             }

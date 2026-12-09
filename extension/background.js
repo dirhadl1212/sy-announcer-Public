@@ -103,7 +103,7 @@ async function remote({ action, host, code, kind, plate, phone, info, customer }
   const base = h.includes(':') ? `http://${h}` : `http://${h}:8765`;
   const ctrl = new AbortController();
   // 연락처 찾기는 휴대폰까지 다녀와야 해서 오래 기다림
-  const t = setTimeout(() => ctrl.abort(), action === 'lookup' ? 14000 : 4000);
+  const t = setTimeout(() => ctrl.abort(), action === 'lookup' || action === 'save' ? 15000 : 4000);
   try {
     let res;
     if (action === 'ping') {
