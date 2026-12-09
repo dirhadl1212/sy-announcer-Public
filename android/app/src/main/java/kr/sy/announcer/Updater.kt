@@ -23,8 +23,7 @@ import java.util.concurrent.Executors
 
 /**
  * GitHub(dirhadl1212/sy-announcer-Public)에 올라온 최신 버전을 확인하고
- * 새 버전이 있으면 받아서 바로 설치한다 (전화·문자 도우미도 같이).
- * 안드로이드 12 이상: 한 번 이 앱으로 설치한 뒤부터는 '설치' 버튼 없이 저절로 설치됨.
+ * 새 버전이 있으면 미리 받아 두고 '설치' 확인 화면/알림을 띄운다 (전화·문자 도우미도 같이).
  */
 object Updater {
     private const val REPO = "dirhadl1212/sy-announcer-Public"
@@ -117,7 +116,7 @@ object Updater {
         nm.notify(2, Notification.Builder(ctx, CH)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("안내방송 앱 새 버전 (${r.name})")
-            .setContentText("눌러서 업데이트하세요 (한 번 허용하면 다음부터 자동)")
+            .setContentText("눌러서 업데이트하세요")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 
@@ -139,7 +138,7 @@ object Updater {
     private fun offer(a: Activity, r: Release) {
         AlertDialog.Builder(a)
             .setTitle("새 버전이 있습니다")
-            .setMessage("${r.name}\n\n${r.notes.take(400)}\n\n지금 업데이트할까요? 설정은 그대로 유지됩니다.\n(이번에 한 번 '설치'를 누르면 다음부터는 저절로 업데이트됩니다)")
+            .setMessage("${r.name}\n\n${r.notes.take(400)}\n\n지금 업데이트할까요? 설정은 그대로 유지됩니다.")
             .setPositiveButton("업데이트") { _, _ -> manual(a, r) }
             .setNegativeButton("나중에", null)
             .show()
@@ -209,9 +208,7 @@ object Updater {
         val pi = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(pkg)
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-        }
+        // '확인 없이 설치' 권한은 삼성·구글 보안이 악성앱으로 의심해 쓰지 않음 → 알림의 '설치' 한 번만 누르면 됨
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
             s.openWrite("base.apk", 0, apk.length()).use { out ->
@@ -246,7 +243,7 @@ class InstallReceiver : android.content.BroadcastReceiver() {
                 nm.notify(pkg.hashCode(), Notification.Builder(ctx, "update")
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("$who 새 버전 설치")
-                    .setContentText("눌러서 '설치'를 한 번만 눌러 주세요. 다음부터는 자동입니다.")
+                    .setContentText("새 버전을 받아 두었습니다. 눌러서 '설치'만 누르세요.")
                     .setContentIntent(pi).setAutoCancel(true).build())
             }
             else -> {
