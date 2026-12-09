@@ -110,7 +110,10 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val plate = Plates.normalize(param("plate"))
                         if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
-                        val r = Contact.lookupBlocking(ctx, plate, param("info").take(3000))
+                        // 카호스 고객 이름(예: 김지은)은 info 끝에 붙여 도우미에게 전달 → 차번호로 못 찾으면 이름으로 찾음
+                        val customer = param("customer").trim().take(40)
+                        val info = param("info").take(3000) + (if (customer.isNotEmpty()) "\n#고객:$customer" else "")
+                        val r = Contact.lookupBlocking(ctx, plate, info)
                         respond(sock, 200, JSONObject().put("ok", true).put("phone", r?.phone ?: "")
                             .put("strong", r?.strong == true).put("name", r?.name ?: "").put("answered", r != null))
                     }

@@ -425,9 +425,10 @@
       if (!looked.__nohost) { looked.__nohost = 1; setLog('연락처를 찾으려면 ⚙ 설정에 태블릿 주소와 연결 코드를 넣으세요. (태블릿 안내방송 앱 첫 화면에 나옴)', true); }
       return;
     }
-    if (looked[p] && Date.now() - looked[p] < 60000) return;
+    if (looked[p] && Date.now() - looked[p] < 60000 && (looked[p + '#c'] || '') === customerName(p)) return;
+    looked[p + '#c'] = customerName(p);
     looked[p] = Date.now();
-    remote('lookup', { plate: p, info: snippet(p) }).then((r) => {
+    remote('lookup', { plate: p, info: snippet(p), customer: customerName(p) }).then((r) => {
       const here = currentPlate() === p;
       if (!r || !r.ok) {
         delete looked[p];
@@ -449,6 +450,17 @@
       // 연락처 이름이 확실히 맞을 때만(K3 0474 · 차번호 전체) 카호스에 등록
       if (r.strong) { strongFor[p] = r.name || true; registerInCarhos(p, r.phone, r.name); }
     });
+  }
+
+  /** 카호스 정비 상세의 고객 이름 ('고객 정보 보기: 김지은'). 이름 없음·차번호 이름이면 '' */
+  function customerName(p) {
+    for (const b of document.querySelectorAll('button[aria-label^="고객 정보 보기"]')) {
+      if (!isVisible(b)) continue;
+      const n = (b.getAttribute('aria-label') || '').replace(/^고객 정보 보기:\s*/, '').trim();
+      if (!n || n === '-' || /이름 없음/.test(n) || norm(n) === p || findPlates(n).length) continue;
+      return n;
+    }
+    return '';
   }
 
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
