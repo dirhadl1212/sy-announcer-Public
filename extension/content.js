@@ -452,6 +452,103 @@
     });
   }
 
+  // ───────── 연락처 이름 (휴대폰 도우미 CarName.kt 와 똑같은 규칙) ─────────
+  // K3 0474, DN8 1866 (차 이름이 숫자로 끝나면 띄움) / 스파크1883, 쏘렌토2795 (붙임) / AD1842 (세대 코드)
+  const CN_MODELS = [
+    '아반떼', '쏘나타', '소나타', '그랜저', '그랜져', '투싼', '싼타페', '산타페', '팰리세이드', '코나', '베뉴', '캐스퍼',
+    '스타렉스', '스타리아', '포터', '아이오닉5', '아이오닉6', '아이오닉', 'i30', 'i40', '엑센트', '베르나', '벨로스터',
+    '에쿠스', '제네시스', '맥스크루즈', '베라크루즈', '트라제', '테라칸', '갤로퍼', '마이티', '쏠라티', '넥쏘', '리베로', 'ix35', 'ix',
+    'G70', 'G80', 'G90', 'GV60', 'GV70', 'GV80', 'EQ900',
+    '모닝', '레이', 'K3', 'K5', 'K7', 'K8', 'K9', '니로', '셀토스', '스포티지', '쏘렌토', '모하비', '카니발', '쏘울',
+    '스토닉', '스팅어', '봉고3', '봉고', '뉴카렌스', '카렌스', '오피러스', '로체', '포르테', '프라이드', 'EV3', 'EV6', 'EV9',
+    '타스만', '레이EV',
+    '스파크', '마티즈', '아베오', '크루즈', '말리부', '트랙스', '트레일블레이저', '올란도', '캡티바', '윈스톰', '임팔라',
+    '라세티', '젠트라', '토스카', '다마스', '라보', '이쿼녹스', '콜로라도', '트래버스',
+    'SM3', 'SM5', 'SM6', 'SM7', 'QM3', 'QM5', 'QM6', 'XM3', '아르카나', '그랑콜레오스', '클리오',
+    '티볼리', '코란도스포츠', '코란도', '렉스턴스포츠', '렉스턴', '무쏘', '체어맨', '토레스', '액티언', '카이런', '로디우스',
+  ].sort((a, b) => b.length - a.length);
+  const CN_GEN = {
+    아반떼: ['AD', 'MD', 'HD', 'CN7', 'XD'], 쏘나타: ['LF', 'YF', 'NF', 'EF', 'DN8'], 그랜저: ['HG', 'IG', 'TG', 'GN7'],
+    투싼: ['TL', 'NX4'], 싼타페: ['DM', 'TM', 'MX5', 'CM'], 제네시스: ['BH', 'DH'], 에쿠스: ['VI'], 스포티지: ['QL'],
+  };
+  const CN_ALIAS = { 소나타: '쏘나타', 그랜져: '그랜저', 산타페: '싼타페' };
+  const cnAscii = (c) => c.charCodeAt(0) < 128 && /[A-Za-z0-9]/.test(c);
+  function shortModel(snip, plate) {
+    const s = String(snip || '').replace(/\s+/g, ' ').replace(/봉고\s?(Ⅲ|III|3)/g, '봉고3');
+    if (!s.trim()) return null;
+    const pre = new RegExp([...plate].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s?'), 'g');
+    const plates = [];
+    let m;
+    while ((m = pre.exec(s))) plates.push([m.index, m.index + m[0].length - 1]);
+    const centers = plates.length ? plates.map((r) => r[0]) : [Math.floor(s.length / 2)];
+    let best = null, bestAt = -1;
+    const taken = [];
+    const low = s.toLowerCase();
+    for (const md of CN_MODELS) {
+      let i = low.indexOf(md.toLowerCase());
+      while (i >= 0) {
+        const before = i > 0 ? s[i - 1] : ' ';
+        const after = s[i + md.length] || ' ';
+        const okBefore = !(cnAscii(md[0]) && cnAscii(before));
+        const okAfter = !(/\d/.test(md[md.length - 1]) && /\d/.test(after));
+        const inPlate = plates.some((r) => i <= r[1] && i + md.length > r[0]);
+        const st = i, en = i + md.length - 1;
+        const inLonger = taken.some((r) => r[0] <= st && en <= r[1]);
+        if (okBefore && okAfter && !inPlate) taken.push([st, en]);
+        if (okBefore && okAfter && !inPlate && !inLonger) {
+          const d = Math.min(...centers.map((c) => Math.abs(i - c)));
+          if (!best || d < best[0] || (d === best[0] && md.length > best[1].length)) { best = [d, md]; bestAt = i; }
+        }
+        i = low.indexOf(md.toLowerCase(), i + 1);
+      }
+    }
+    if (!best) return null;
+    const raw = best[1];
+    const model = CN_ALIAS[raw] || raw;
+    let rest = s.slice(bestAt + raw.length).replace(/^[ \[\-_/]+/, '');
+    if (model === '포터' || model === '봉고') rest = rest.replace(/^(2|II|Ⅱ)/, '').trimStart();
+    const codes = CN_GEN[model] || [];
+    const head = rest.split(')')[0].slice(0, 30);
+    const words = (head.match(/[A-Za-z0-9]+/g) || []).map((w) => w.toUpperCase());
+    const before5 = s.slice(Math.max(0, bestAt - 5), bestAt).trim().toUpperCase();
+    const code = words.find((w) => codes.includes(w)) || codes.find((c) => before5.endsWith(c));
+    if (code) return code;
+    if (model === '투싼' && /^ix/i.test(rest)) return 'ix';
+    rest = rest.replace(/^\(+/, '');
+    if (/^(하이브리드|HEV|HYBRID)/i.test(rest)) return model + 'HEV';
+    if (model === '스포티지' && /^R(?![A-Za-z])/i.test(rest)) return '스포R';
+    if (model === '쏘렌토' && /^R(?![A-Za-z])/i.test(rest)) return '쏘렌토R';
+    if (model === '포터' && /^EV/i.test(rest)) return '포터EV';
+    return model;
+  }
+  function carName(snip, plate) {
+    const last4 = (plate.match(/(\d{4})$/) || [])[1];
+    const m = last4 && shortModel(snip, plate);
+    if (!m) return null;
+    return /\d$/.test(m) ? `${m} ${last4}` : `${m}${last4}`;
+  }
+
+  /** 카호스 정비 상세에 '고객 미등록'이 보이면 true */
+  const unregistered = () => [...document.querySelectorAll('button')].some((b) => btnText(b) === '고객 미등록' && isVisible(b));
+
+  // ───────── 화면에 번호가 없으면 오른쪽 '고객' 탭(추가 연락처 포함)을 잠깐 열어 확인 ─────────
+  const peeked = {}; // 차번호 → 확인한 시각
+  const peekPhone = {}; // 차번호 → 고객 탭에서 찾은 번호 (차번호 바로 뒤에 나온 것)
+  async function peekCustomerTab(p) {
+    if (!/carhos\.com$/.test(location.hostname) || peeked[p]) return false;
+    const tabs = [...document.querySelectorAll('[role=tab]')].filter(isVisible);
+    const custTab = tabs.find((t) => btnText(t) === '고객');
+    if (!custTab || custTab.getAttribute('aria-selected') === 'true') { peeked[p] = Date.now(); return false; }
+    peeked[p] = Date.now();
+    const back = tabs.find((t) => t.getAttribute('aria-selected') === 'true' && t !== custTab);
+    custTab.click();
+    await sleepMs(700);
+    const ph = detectPhone(p);
+    if (ph && phoneStrong) peekPhone[p] = ph;
+    if (back && document.contains(back)) back.click();
+    return true;
+  }
+
   /** 카호스 정비 상세의 고객 이름 ('고객 정보 보기: 김지은'). 이름 없음·차번호 이름이면 '' */
   function customerName(p) {
     for (const b of document.querySelectorAll('button[aria-label^="고객 정보 보기"]')) {
@@ -572,9 +669,18 @@
   let curPhone = null;
   function render() {
     const p = currentPlate();
-    curPhone = detectPhone(p) || (p && contactFor[p]) || null;
+    curPhone = detectPhone(p);
+    // 화면에 안 보여도 '고객' 탭(추가 연락처)에서 찾은 번호는 화면 번호처럼 씀
+    if (!curPhone && p && peekPhone[p]) { curPhone = peekPhone[p]; phoneStrong = true; }
+    if (!curPhone && p && contactFor[p]) curPhone = contactFor[p];
     scheduleSave(p);
-    if (p && !curPhone) lookupContact(p);
+    // 고객 미등록 차량인데 화면(고객 탭)에 번호가 있으면 → 카호스 고객으로 등록 (이름: 쏘렌토2795 형식)
+    if (p && curPhone && phoneStrong && curPhone.startsWith('01') && unregistered()) {
+      registerInCarhos(p, curPhone, carName(snippet(p), p) || '');
+    }
+    if (p && !curPhone && !peeked[p] && /carhos\.com$/.test(location.hostname)) {
+      peekCustomerTab(p).then((did) => { if (did) render(); else lookupContact(p); });
+    } else if (p && !curPhone) lookupContact(p);
     else if (p && strongFor[p] && curPhone === contactFor[p]) registerInCarhos(p, curPhone, typeof strongFor[p] === 'string' ? strongFor[p] : '');
     // 차번호만 있으면 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 차번호로 찾음)
     $.phonerow.hidden = !p;
