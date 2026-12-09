@@ -483,19 +483,36 @@
     if (!/carhos\.com$/.test(location.hostname) || registered.has(plate) || busyUntil > Date.now()) return;
     registered.add(plate);
     busyUntil = Date.now() + 12000;
-    const openBtn = [...document.querySelectorAll('button')]
+    const findOpen = () => [...document.querySelectorAll('button')]
       .filter((b) => (btnText(b) === '고객 관리' || btnText(b) === '고객 등록') && isVisible(b))
       .sort((a, b) => b.getBoundingClientRect().x - a.getBoundingClientRect().x)[0];
-    if (!openBtn) return registered.delete(plate); // 정비 상세가 안 열려 있음 → 나중에 다시
+    let openBtn = findOpen();
+    // 오른쪽 칸이 '차량 정보' 등 다른 탭이면 '고객' 탭으로 잠깐 바꿨다가 끝나면 되돌림
+    let backTab = null;
+    if (!openBtn) {
+      const tabs = [...document.querySelectorAll('[role=tab]')].filter(isVisible);
+      const custTab = tabs.find((t) => btnText(t) === '고객');
+      if (custTab) {
+        backTab = tabs.find((t) => t.getAttribute('aria-selected') === 'true' && t !== custTab) || null;
+        custTab.click();
+        for (let i = 0; i < 10 && !openBtn; i++) { await sleepMs(150); openBtn = findOpen(); }
+      }
+    }
+    const restore = () => { if (backTab && document.contains(backTab)) setTimeout(() => backTab.click(), 300); };
+    if (!openBtn) {
+      registered.delete(plate); // 정비 상세가 안 열려 있음 → 나중에 다시
+      setLog(`${pretty(plate)} 번호를 카호스에 넣으려면 정비 상세를 열어 두세요.`);
+      return;
+    }
     openBtn.click();
     let dlg = null;
     for (let i = 0; i < 20 && !dlg; i++) {
       await sleepMs(150);
       dlg = [...document.querySelectorAll('[role=dialog]')].find((d) => /고객 연락처 (수정|등록)/.test(d.innerText || ''));
     }
-    if (!dlg) return registered.delete(plate);
+    if (!dlg) { restore(); registered.delete(plate); return; }
     const buttons = () => [...dlg.querySelectorAll('button')];
-    const cancel = () => { const c = buttons().find((b) => btnText(b) === '취소'); if (c) c.click(); };
+    const cancel = () => { const c = buttons().find((b) => btnText(b) === '취소'); if (c) c.click(); restore(); };
     const fail = (why) => { cancel(); setLog(`카호스 등록 안 함: ${why}`, true); };
     // 이 창이 지금 차량 것인지 확인 ('58오0976 사용' 버튼)
     const useBtn = buttons().find((b) => / 사용$/.test(btnText(b)));
@@ -540,6 +557,7 @@
     if (!ok || ok.disabled) return fail('등록 버튼을 누를 수 없습니다.');
     ok.click();
     await sleepMs(900);
+    restore();
     if (document.contains(dlg) && isVisible(dlg)) { setLog('카호스에 전화번호를 넣지 못했습니다. 직접 확인하세요.', true); return; }
     setLog(`${nowTime()}  카호스 ${pretty(plate)}: ${how} (${prettyPhone(phone)})`);
   }
