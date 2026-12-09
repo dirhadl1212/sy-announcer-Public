@@ -421,7 +421,12 @@
   const strongFor = {}; // 연락처 이름이 확실히 맞는 차번호
   const looked = {}; // 차번호 → 마지막으로 물어본 시각
   function lookupContact(p) {
-    if (!p || contactFor[p] || !String(settings.tabletHost || '').trim()) return;
+    if (!p || contactFor[p]) return;
+    if (!String(settings.tabletHost || '').trim()) {
+      // 태블릿 주소가 없으면 휴대폰에 물어볼 수 없음 → 조용히 넘어가지 말고 알려 줌
+      if (!looked.__nohost) { looked.__nohost = 1; setLog('연락처를 찾으려면 ⚙ 설정에 태블릿 주소와 연결 코드를 넣으세요. (태블릿 안내방송 앱 첫 화면에 나옴)', true); }
+      return;
+    }
     if (looked[p] && Date.now() - looked[p] < 60000) return;
     looked[p] = Date.now();
     remote('lookup', { plate: p, info: snippet(p) }).then((r) => {
