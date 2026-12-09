@@ -13,7 +13,9 @@ import android.provider.ContactsContract.RawContacts
  * 카호스에서 본 고객(차번호 + 휴대폰 번호)을 휴대폰 연락처에 자동 저장.
  * 구글 계정 연락처에 넣으므로 contacts.google.com 과 다른 기기에도 자동으로 동기화됨.
  *
- *  - 그 번호가 이미 연락처에 있으면 건드리지 않음 (이름을 바꾸거나 지우지 않음)
+ *  - 같은 번호에 '같은 차 이름' 연락처가 이미 있으면 건너뜀
+ *  - 같은 번호라도 다른 차 이름(예: 코란도스포츠9411)뿐이면 새 차 이름으로 하나 더 저장 (한 사람이 차 여러 대)
+ *  - 기존 연락처는 이름을 바꾸거나 지우지 않음
  *  - 없으면 사장님 방식 이름(K3 0474, 스파크1883 …)으로 새로 저장 → CarName
  *  - 화면에서 차 이름을 못 찾으면 저장하지 않음
  */
@@ -29,8 +31,10 @@ object ContactSaver {
     }
 
     fun save(ctx: Context, plate: String, phone: String, snippet: String): Result = synchronized(lock) {
-        existingName(ctx, phone)?.let { return Result.Exists(it) }
         val name = CarName.contactName(snippet, plate) ?: return Result.NoModel
+        val want = name.replace(" ", "").lowercase()
+        existingNames(ctx, phone).firstOrNull { it.replace(Regex("\\s"), "").lowercase().contains(want) }
+            ?.let { return Result.Exists(it) }
         val account = googleAccount(ctx)
         val ops = arrayListOf(
             ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
@@ -57,15 +61,16 @@ object ContactSaver {
         }
     }
 
-    /** 같은 번호가 연락처에 이미 있으면 그 이름 (하이픈 유무 상관없이) */
-    private fun existingName(ctx: Context, phone: String): String? {
+    /** 같은 번호로 저장된 연락처 이름들 (하이픈 유무 상관없이) */
+    private fun existingNames(ctx: Context, phone: String): List<String> {
+        val out = ArrayList<String>()
         val uri = Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phone))
         ctx.contentResolver.query(uri, arrayOf(PhoneLookup.NUMBER, PhoneLookup.DISPLAY_NAME), null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                if ((c.getString(0) ?: "").filter(Char::isDigit) == phone) return c.getString(1) ?: ""
+                if ((c.getString(0) ?: "").filter(Char::isDigit) == phone) out.add(c.getString(1) ?: "")
             }
         }
-        return null
+        return out
     }
 
     /** 이미 구글 계정에 저장된 연락처가 쓰는 계정 (가장 많이 쓰는 것). 없으면 null = 휴대폰에만 저장 */

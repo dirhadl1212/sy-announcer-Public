@@ -173,7 +173,7 @@ object Contact {
 
     fun saveMessage(plate: String, kind: String, name: String) = when (kind) {
         "saved" -> "연락처 저장 성공: $name"
-        "exists" -> "${Plates.pretty(plate)}: 이미 연락처에 있는 번호라 저장 안 함 ($name)"
+        "exists" -> "${Plates.pretty(plate)}: 이미 같은 이름으로 연락처에 있음 ($name)"
         "nomodel" -> "${Plates.pretty(plate)}: 화면에서 차 이름을 못 찾아 연락처 저장 안 함"
         else -> "${Plates.pretty(plate)}: 연락처 저장 실패"
     }
