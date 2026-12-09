@@ -78,6 +78,7 @@ class PlateService : AccessibilityService() {
         overlay = Overlay(this, prefs)
         AnnounceService.start(this)
         Contact.onFoundListener = { handler.post { render() } }
+        AccessKeeper.cancel(this)
         scan()
     }
 

@@ -114,5 +114,6 @@ class AnnounceService : Service() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         AnnounceService.start(context)
+        AccessKeeper.ensure(context)
     }
 }

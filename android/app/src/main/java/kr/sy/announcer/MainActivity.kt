@@ -78,6 +78,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AccessKeeper.trySelfEnable(this)
         refresh()
     }
 
@@ -289,7 +290,9 @@ class MainActivity : Activity() {
     private fun refresh() {
         if (!::accRow.isInitialized) return
         val accOn = isAccessibilityOn()
-        mark(accRow, accOn, "차번호 인식 켜짐", "차번호 인식 꺼짐 (플로팅 창이 안 뜸)", accBtn)
+        mark(accRow, accOn,
+            if (AccessKeeper.canSelfEnable(this)) "차번호 인식 켜짐 (업데이트해도 자동으로 다시 켜짐)" else "차번호 인식 켜짐",
+            "차번호 인식 꺼짐 (플로팅 창이 안 뜸)", accBtn)
 
         val notiOk = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -345,7 +348,8 @@ class MainActivity : Activity() {
     }
 
     private fun openAccessibility() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        if (AccessKeeper.trySelfEnable(this)) { refresh(); return }
+        startActivity(AccessKeeper.settingsIntent(this))
     }
 
     private fun askNotification() {
