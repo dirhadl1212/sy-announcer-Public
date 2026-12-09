@@ -397,17 +397,18 @@
   }
 
   // 같은 차량·휴대폰 번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (같은 고객은 한 번만)
-  const savedKeys = new Set();
+  const savedKeys = new Map();
   let saveKey = null;
   function scheduleSave(p) {
     const ph = p && phoneStrong && curPhone && curPhone.startsWith('01') ? curPhone : null;
     const key = ph ? `${p}/${ph}` : null;
     if (key === saveKey) return;
     saveKey = key;
-    if (!key || savedKeys.has(key) || !String(settings.tabletHost || '').trim()) return;
+    const recent = (k) => savedKeys.has(k) && Date.now() - savedKeys.get(k) < 5 * 60000; // 같은 고객은 5분에 한 번
+    if (!key || recent(key) || !String(settings.tabletHost || '').trim()) return;
     setTimeout(() => {
-      if (saveKey !== key || savedKeys.has(key)) return;
-      savedKeys.add(key);
+      if (saveKey !== key || recent(key)) return;
+      savedKeys.set(key, Date.now());
       remote('save', { plate: p, phone: ph, info: snippet(p) }).then((r) => {
         if (!r || !r.ok) savedKeys.delete(key);
       });
@@ -448,7 +449,7 @@
           : `${pretty(p)} 연락처에서 ${prettyPhone(r.phone)} 찾음 (뒤 4자리만 맞아서 카호스에는 등록 안 함)`);
       }
       // 연락처 이름이 확실히 맞을 때만(K3 0474 · 차번호 전체) 카호스에 등록
-      if (r.strong) { strongFor[p] = r.name || true; registerInCarhos(p, r.phone, r.name); }
+      if (r.strong) { strongFor[p] = r.name || carName(snippet(p), p) || true; registerInCarhos(p, r.phone, r.name || carName(snippet(p), p) || ''); }
     });
   }
 
@@ -528,6 +529,10 @@
     return /\d$/.test(m) ? `${m} ${last4}` : `${m}${last4}`;
   }
 
+  /** 연결된 고객 이름이 '(이름 없음)'이면 true → 쏘렌토2795 형식으로 이름을 넣음 */
+  const nameless = () => [...document.querySelectorAll('button[aria-label^="고객 정보 보기"]')]
+    .some((b) => isVisible(b) && /이름 없음/.test(b.getAttribute('aria-label') || ''));
+  const emptyName = (v) => !String(v || '').trim() || /^\(?이름 없음\)?$/.test(String(v).trim()) || String(v).trim() === '-';
   /** 카호스 정비 상세에 '고객 미등록'이 보이면 true */
   const unregistered = () => [...document.querySelectorAll('button')].some((b) => btnText(b) === '고객 미등록' && isVisible(b));
 
@@ -633,9 +638,12 @@
       if (row) {
         row.click();
         await sleepMs(400);
-        how = `기존 고객 '${(nameInput() && nameInput().value) || ''}' 연결`;
+        if (nameInput() && emptyName(nameInput().value) && name) {
+          setNative(nameInput(), name); // 이름 없는 고객이면 쏘렌토2795 형식 이름을 넣음
+          how = `기존 고객 연결 + 이름 '${name}'`;
+        } else how = `기존 고객 '${(nameInput() && nameInput().value) || ''}' 연결`;
       } else {
-        if (nameInput() && !nameInput().value.trim()) {
+        if (nameInput() && emptyName(nameInput().value)) {
           if (name) setNative(nameInput(), name);
           else { useBtn.click(); await sleepMs(150); }
         }
@@ -644,9 +652,13 @@
       }
     } else {
       if (!phoneInput()) return fail('전화번호 칸을 찾지 못했습니다.');
-      if (digits(phoneInput().value)) { cancel(); return; } // 이미 번호가 있으면 그대로
-      setNative(phoneInput(), phone);
-      how = '전화번호 추가';
+      const needPhone = !digits(phoneInput().value);
+      const needName = !!name && nameInput() && emptyName(nameInput().value);
+      if (!needPhone && !needName) { cancel(); return; } // 번호·이름 다 있으면 그대로
+      if (!needPhone && digits(phoneInput().value) !== phone) { cancel(); return; } // 다른 번호의 고객이면 건드리지 않음
+      if (needPhone) setNative(phoneInput(), phone);
+      if (needName) setNative(nameInput(), name);
+      how = [needPhone && '전화번호 추가', needName && `이름 '${name}'`].filter(Boolean).join(' + ');
     }
     await sleepMs(250);
     if (digits(phoneInput() && phoneInput().value) !== phone) return fail('전화번호가 입력되지 않았습니다.');
@@ -675,7 +687,7 @@
     if (!curPhone && p && contactFor[p]) curPhone = contactFor[p];
     scheduleSave(p);
     // 고객 미등록 차량인데 화면(고객 탭)에 번호가 있으면 → 카호스 고객으로 등록 (이름: 쏘렌토2795 형식)
-    if (p && curPhone && phoneStrong && curPhone.startsWith('01') && unregistered()) {
+    if (p && curPhone && phoneStrong && curPhone.startsWith('01') && (unregistered() || nameless())) {
       registerInCarhos(p, curPhone, carName(snippet(p), p) || '');
     }
     if (p && !curPhone && !peeked[p] && /carhos\.com$/.test(location.hostname)) {

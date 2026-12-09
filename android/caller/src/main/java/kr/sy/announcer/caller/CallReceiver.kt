@@ -61,10 +61,14 @@ class CallReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val r = ContactSaver.save(context, plate, phone, intent.getStringExtra("info").orEmpty())
-                if (r is ContactSaver.Result.Saved) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        Toast.makeText(context, "연락처 저장: ${r.name}", Toast.LENGTH_SHORT).show()
-                    }
+                val msg = when (r) {
+                    is ContactSaver.Result.Saved -> "연락처 저장: ${r.name}"
+                    is ContactSaver.Result.Exists -> "연락처에 이미 있는 번호라 저장 안 함 (${r.name})"
+                    ContactSaver.Result.NoModel -> "화면에서 차 이름을 못 찾아 연락처 저장 안 함 ($plate)"
+                    ContactSaver.Result.Failed -> "연락처 저장 실패 ($plate)"
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
             } finally {
                 pending.finish()

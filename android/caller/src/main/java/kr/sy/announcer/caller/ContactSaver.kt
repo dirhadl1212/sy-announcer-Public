@@ -22,14 +22,14 @@ object ContactSaver {
     private val lock = Any()
 
     sealed class Result {
-        object Exists : Result()
+        data class Exists(val name: String) : Result()
         data class Saved(val name: String, val account: String?) : Result()
         object NoModel : Result()
         object Failed : Result()
     }
 
     fun save(ctx: Context, plate: String, phone: String, snippet: String): Result = synchronized(lock) {
-        if (exists(ctx, phone)) return Result.Exists
+        existingName(ctx, phone)?.let { return Result.Exists(it) }
         val name = CarName.contactName(snippet, plate) ?: return Result.NoModel
         val account = googleAccount(ctx)
         val ops = arrayListOf(
@@ -57,15 +57,15 @@ object ContactSaver {
         }
     }
 
-    /** 같은 번호가 연락처에 이미 있는지 (하이픈 유무 상관없이) */
-    private fun exists(ctx: Context, phone: String): Boolean {
+    /** 같은 번호가 연락처에 이미 있으면 그 이름 (하이픈 유무 상관없이) */
+    private fun existingName(ctx: Context, phone: String): String? {
         val uri = Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phone))
-        ctx.contentResolver.query(uri, arrayOf(PhoneLookup.NUMBER), null, null, null)?.use { c ->
+        ctx.contentResolver.query(uri, arrayOf(PhoneLookup.NUMBER, PhoneLookup.DISPLAY_NAME), null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                if ((c.getString(0) ?: "").filter(Char::isDigit) == phone) return true
+                if ((c.getString(0) ?: "").filter(Char::isDigit) == phone) return c.getString(1) ?: ""
             }
         }
-        return false
+        return null
     }
 
     /** 이미 구글 계정에 저장된 연락처가 쓰는 계정 (가장 많이 쓰는 것). 없으면 null = 휴대폰에만 저장 */

@@ -78,10 +78,15 @@ object Contact {
     }
 
     /** 카호스에서 고객(차번호+휴대폰 번호)을 보면 휴대폰 연락처에 자동 저장 (조용히, 같은 고객은 한 번만) */
-    private val savedKeys = HashSet<String>()
+    private val savedKeys = HashMap<String, Long>() // 같은 고객은 5분에 한 번만
     fun save(ctx: Context, plate: String, phone: String, info: String) {
         if (!phone.startsWith("01") || phone.length !in 10..11) return
-        synchronized(savedKeys) { if (!savedKeys.add("$plate/$phone")) return }
+        synchronized(savedKeys) {
+            val k = "$plate/$phone"
+            val last = savedKeys[k]
+            if (last != null && System.currentTimeMillis() - last < 5 * 60_000L) return
+            savedKeys[k] = System.currentTimeMillis()
+        }
         if (dialsHere(ctx)) { saveHere(ctx, plate, phone, info); return }
         send(ctx, "save", plate, phone, info, quiet = true)
     }
