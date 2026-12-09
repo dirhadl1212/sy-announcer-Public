@@ -14,16 +14,19 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 object ContactLookup {
     private val PLATE = Regex("^(?:[가-힣]{2})?(\\d{2,3})([가-힣])(\\d{4})$")
 
-    fun find(ctx: Context, plate: String, snippet: String = ""): String? = findDetailed(ctx, plate, snippet)?.first
+    fun find(ctx: Context, plate: String, snippet: String = ""): String? = findDetailed(ctx, plate, snippet)?.phone
 
-    /** (번호, 확실한지). 확실 = 연락처 이름이 차 이름+뒤4자리(K3 0474) 또는 차번호 전체와 맞음 */
-    fun findDetailed(ctx: Context, plate: String, snippet: String = ""): Pair<String, Boolean>? {
+    /** strong = 연락처 이름이 차 이름+뒤4자리(K3 0474) 또는 차번호 전체와 맞음 */
+    data class Hit(val phone: String, val strong: Boolean, val name: String)
+
+    fun findDetailed(ctx: Context, plate: String, snippet: String = ""): Hit? {
         val m = PLATE.matchEntire(plate) ?: return null
         val full = "${m.groupValues[1]}${m.groupValues[2]}${m.groupValues[3]}"
         val short = "${m.groupValues[2]}${m.groupValues[3]}"
         val last4 = m.groupValues[3]
         val named = CarName.contactName(snippet, plate)?.replace(" ", "")?.lowercase()
         var best: String? = null
+        var bestName = ""
         var bestScore = 0
         val only4 = HashSet<String>()
         ctx.contentResolver.query(
@@ -32,7 +35,8 @@ object ContactLookup {
             null, null, null
         )?.use { c ->
             while (c.moveToNext()) {
-                val name = (c.getString(0) ?: "").replace(Regex("\\s"), "").lowercase()
+                val raw = (c.getString(0) ?: "").trim()
+                val name = raw.replace(Regex("\\s"), "").lowercase()
                 val num = (c.getString(1) ?: "").filter(Char::isDigit)
                 if (num.length !in 9..11) continue
                 var score = when {
@@ -45,11 +49,11 @@ object ContactLookup {
                 if (score == 0) continue
                 if (num.startsWith("01")) score += 2
                 if (c.getInt(2) == Phone.TYPE_MOBILE) score += 1
-                if (score > bestScore) { bestScore = score; best = num }
+                if (score > bestScore) { bestScore = score; best = num; bestName = raw }
             }
         }
         // 뒤 4자리만 맞으면 그런 연락처가 하나뿐일 때만 (다른 고객에게 걸지 않게)
         if (bestScore < 5 && only4.size != 1) return null
-        return best?.let { it to (bestScore >= 10) }
+        return best?.let { Hit(it, bestScore >= 10, bestName) }
     }
 }

@@ -39,9 +39,11 @@ class PlateService : AccessibilityService() {
 
     /** 차번호 주변 글 (연락처 이름에 쓸 차 이름을 도우미가 여기서 찾음) */
     fun snippet(p: String): String {
+        // 차번호가 화면 여러 곳에 나올 수 있으므로 나온 곳마다 주변 글을 모음
         val re = Regex(p.toCharArray().joinToString("\\s?") { Regex.escape(it.toString()) })
-        val r = re.find(screen)?.range ?: return ""
-        return screen.substring(maxOf(0, r.first - 300), minOf(screen.length, r.last + 1 + 300))
+        return re.findAll(screen).take(6).joinToString(" | ") { m ->
+            screen.substring(maxOf(0, m.range.first - 200), minOf(screen.length, m.range.last + 1 + 200))
+        }.take(2800)
     }
 
     /** 차번호 바로 뒤(없으면 앞)에 붙어 나온 번호만 — 자동 저장은 이렇게 확실할 때만 */
@@ -68,7 +70,7 @@ class PlateService : AccessibilityService() {
             } ?: toks.filter { !it.isPlate && it.sel }.map { it.v }.distinct().singleOrNull()
             if (found != null) phoneFor[p] = found
             // 화면에 없으면 휴대폰 연락처에서 찾은 번호
-            return found ?: phoneFor[p] ?: Contact.foundFor(p)?.first
+            return found ?: phoneFor[p] ?: Contact.foundFor(p)?.phone
         }
 
     override fun onServiceConnected() {

@@ -88,13 +88,15 @@ object Contact {
 
     // ───────── 화면에 번호가 없는 차량: 휴대폰 연락처에서 찾아 표시 ─────────
 
-    /** 차번호 → (번호, 확실한지). 번호가 ""이면 연락처에 없음 */
-    private val found = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Boolean>>()
+    /** 연락처에서 찾은 결과. phone이 ""이면 연락처에 없음 */
+    data class Found(val phone: String, val strong: Boolean, val name: String)
+    /** 차번호 → 찾은 결과 */
+    private val found = java.util.concurrent.ConcurrentHashMap<String, Found>()
     private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** 찾은 번호가 오면 플로팅 창을 다시 그림 */
     @Volatile var onFoundListener: (() -> Unit)? = null
 
-    fun foundFor(plate: String?): Pair<String, Boolean>? = plate?.let { found[it] }?.takeIf { it.first.isNotEmpty() }
+    fun foundFor(plate: String?): Found? = plate?.let { found[it] }?.takeIf { it.phone.isNotEmpty() }
 
     /** 연락처에서 찾아 달라고 요청 (같은 차는 1분에 한 번) */
     fun lookup(ctx: Context, plate: String, info: String) {
@@ -125,8 +127,8 @@ object Contact {
     }
 
     /** 도우미(휴대폰)나 휴대폰→태블릿으로 찾은 결과가 옴 */
-    fun onFound(ctx: Context, plate: String, phone: String, strong: Boolean) {
-        found[plate] = phone to strong
+    fun onFound(ctx: Context, plate: String, phone: String, strong: Boolean, name: String = "") {
+        found[plate] = Found(phone, strong, name)
         onFoundListener?.invoke()
         Status.post(if (phone.isEmpty()) "${Plates.pretty(plate)}: 휴대폰 연락처에도 번호가 없습니다."
             else "${Plates.pretty(plate)}: 휴대폰 연락처에서 ${Phones.pretty(phone)} 찾음", false)
@@ -134,12 +136,12 @@ object Contact {
         val p = Prefs(ctx)
         if (isPhone(ctx) && p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
             post(p.forwardHost, "/found", JSONObject().put("code", p.forwardCode).put("plate", plate)
-                .put("phone", phone).put("strong", strong)) {}
+                .put("phone", phone).put("strong", strong).put("name", name)) {}
         }
     }
 
     /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
-    fun lookupBlocking(ctx: Context, plate: String, info: String): Pair<String, Boolean>? {
+    fun lookupBlocking(ctx: Context, plate: String, info: String): Found? {
         found[plate]?.let { return it }
         asked.remove(plate)
         lookup(ctx, plate, info)

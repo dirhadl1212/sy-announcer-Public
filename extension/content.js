@@ -390,8 +390,12 @@
   function snippet(p) {
     const s = String(lastText || '').replace(/\s+/g, ' ');
     const re = new RegExp([...p].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s?'));
-    const m = re.exec(s);
-    return m ? s.slice(Math.max(0, m.index - 300), m.index + m[0].length + 300) : '';
+    // 차번호가 화면 여러 곳(탭 제목·목록·상세)에 나오므로 나온 곳마다 주변 글을 모음
+    const g = new RegExp(re.source, 'g');
+    const parts = [];
+    let m;
+    while ((m = g.exec(s)) && parts.length < 6) parts.push(s.slice(Math.max(0, m.index - 200), m.index + m[0].length + 200));
+    return parts.join(' | ').slice(0, 2800);
   }
 
   // 같은 차량·휴대폰 번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (같은 고객은 한 번만)
@@ -440,7 +444,7 @@
           : `${pretty(p)} 연락처에서 ${prettyPhone(r.phone)} 찾음 (뒤 4자리만 맞아서 카호스에는 등록 안 함)`);
       }
       // 연락처 이름이 확실히 맞을 때만(K3 0474 · 차번호 전체) 카호스에 등록
-      if (r.strong) { strongFor[p] = true; registerInCarhos(p, r.phone); }
+      if (r.strong) { strongFor[p] = r.name || true; registerInCarhos(p, r.phone, r.name); }
     });
   }
 
@@ -454,38 +458,75 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
   const btnText = (b) => (b.innerText || '').trim();
-  /** 카호스 정비 상세 → '고객 관리' → 비어 있는 전화번호 칸에 넣고 '수정' (이미 번호가 있으면 건드리지 않음) */
-  async function registerInCarhos(plate, phone) {
+  /**
+   * 카호스 정비 상세의 고객 칸에 연락처 번호 넣기
+   *  - 고객이 연결돼 있으면 '고객 관리' → 전화번호 칸이 비어 있을 때만 넣고 '수정'
+   *  - 고객이 없으면 '고객 등록' → 그 번호의 고객이 이미 카호스에 있으면 그 고객을 연결,
+   *    없으면 휴대폰 연락처 이름(예: DM0976)으로 새로 등록
+   */
+  async function registerInCarhos(plate, phone, name) {
     if (!/carhos\.com$/.test(location.hostname) || registered.has(plate) || busyUntil > Date.now()) return;
     registered.add(plate);
-    busyUntil = Date.now() + 5000;
+    busyUntil = Date.now() + 12000;
     const openBtn = [...document.querySelectorAll('button')]
-      .filter((b) => btnText(b) === '고객 관리' && isVisible(b))
+      .filter((b) => (btnText(b) === '고객 관리' || btnText(b) === '고객 등록') && isVisible(b))
       .sort((a, b) => b.getBoundingClientRect().x - a.getBoundingClientRect().x)[0];
-    if (!openBtn) return registered.delete(plate);
+    if (!openBtn) return registered.delete(plate); // 정비 상세가 안 열려 있음 → 나중에 다시
     openBtn.click();
     let dlg = null;
     for (let i = 0; i < 20 && !dlg; i++) {
       await sleepMs(150);
-      dlg = [...document.querySelectorAll('[role=dialog]')].find((d) => /고객 연락처/.test(d.innerText || ''));
+      dlg = [...document.querySelectorAll('[role=dialog]')].find((d) => /고객 연락처 (수정|등록)/.test(d.innerText || ''));
     }
     if (!dlg) return registered.delete(plate);
-    const cancel = () => { const c = [...dlg.querySelectorAll('button')].find((b) => btnText(b) === '취소'); if (c) c.click(); };
-    // 이 창이 지금 차량의 고객인지 확인 ('81어5038 사용' 버튼)
-    const useBtn = [...dlg.querySelectorAll('button')].find((b) => / 사용$/.test(btnText(b)));
-    if (!useBtn || norm(btnText(useBtn).replace(/ 사용$/, '')) !== plate) { cancel(); return; }
-    const phoneInput = [...dlg.querySelectorAll('input')].find((i) => /숫자만/.test(i.placeholder || ''));
-    if (!phoneInput || digits(phoneInput.value)) { cancel(); return; } // 이미 번호가 있으면 그대로
-    const nameInput = [...dlg.querySelectorAll('input')].find((i) => /이름 또는 거래처명/.test(i.placeholder || ''));
-    if (nameInput && !nameInput.value.trim()) { useBtn.click(); await sleepMs(150); } // 이름이 없으면 차번호로
-    setNative(phoneInput, phone);
-    await sleepMs(200);
-    const ok = [...dlg.querySelectorAll('button')].reverse().find((b) => /^(수정|저장|추가|등록)$/.test(btnText(b)));
-    if (!ok || ok.disabled) { cancel(); return; }
+    const buttons = () => [...dlg.querySelectorAll('button')];
+    const cancel = () => { const c = buttons().find((b) => btnText(b) === '취소'); if (c) c.click(); };
+    const fail = (why) => { cancel(); setLog(`카호스 등록 안 함: ${why}`, true); };
+    // 이 창이 지금 차량 것인지 확인 ('58오0976 사용' 버튼)
+    const useBtn = buttons().find((b) => / 사용$/.test(btnText(b)));
+    if (!useBtn || norm(btnText(useBtn).replace(/ 사용$/, '')) !== plate) return fail('열린 고객 창이 다른 차량입니다.');
+    const inputs = () => [...dlg.querySelectorAll('input')];
+    const phoneInput = () => inputs().find((i) => /숫자만/.test(i.placeholder || ''));
+    const nameInput = () => inputs().find((i) => /이름 또는 거래처명/.test(i.placeholder || ''));
+    const isNew = /고객 연락처 등록/.test(dlg.innerText || '');
+    let how = '';
+    if (isNew) {
+      // 같은 번호의 고객이 이미 있으면 그 고객을 연결 (중복 고객 만들지 않음)
+      const q = inputs().find((i) => /검색/.test(i.placeholder || ''));
+      let row = null;
+      if (q) {
+        setNative(q, phone);
+        for (let i = 0; i < 24 && !row; i++) { // 카호스 검색은 2~3초 걸림
+          await sleepMs(250);
+          row = [...dlg.querySelectorAll('tr')].find((r) => digits(r.innerText).includes(phone));
+        }
+      }
+      if (row) {
+        row.click();
+        await sleepMs(400);
+        how = `기존 고객 '${(nameInput() && nameInput().value) || ''}' 연결`;
+      } else {
+        if (nameInput() && !nameInput().value.trim()) {
+          if (name) setNative(nameInput(), name);
+          else { useBtn.click(); await sleepMs(150); }
+        }
+        setNative(phoneInput(), phone);
+        how = `새 고객 '${(nameInput() && nameInput().value) || plate}' 등록`;
+      }
+    } else {
+      if (!phoneInput()) return fail('전화번호 칸을 찾지 못했습니다.');
+      if (digits(phoneInput().value)) { cancel(); return; } // 이미 번호가 있으면 그대로
+      setNative(phoneInput(), phone);
+      how = '전화번호 추가';
+    }
+    await sleepMs(250);
+    if (digits(phoneInput() && phoneInput().value) !== phone) return fail('전화번호가 입력되지 않았습니다.');
+    const ok = buttons().reverse().find((b) => /^(수정|저장|추가|등록)$/.test(btnText(b)));
+    if (!ok || ok.disabled) return fail('등록 버튼을 누를 수 없습니다.');
     ok.click();
-    await sleepMs(800);
+    await sleepMs(900);
     if (document.contains(dlg) && isVisible(dlg)) { setLog('카호스에 전화번호를 넣지 못했습니다. 직접 확인하세요.', true); return; }
-    setLog(`${nowTime()}  카호스 ${pretty(plate)} 고객 전화번호 ${prettyPhone(phone)} 등록`);
+    setLog(`${nowTime()}  카호스 ${pretty(plate)}: ${how} (${prettyPhone(phone)})`);
   }
 
   let curPhone = null;
@@ -494,7 +535,7 @@
     curPhone = detectPhone(p) || (p && contactFor[p]) || null;
     scheduleSave(p);
     if (p && !curPhone) lookupContact(p);
-    else if (p && strongFor[p] && curPhone === contactFor[p]) registerInCarhos(p, curPhone);
+    else if (p && strongFor[p] && curPhone === contactFor[p]) registerInCarhos(p, curPhone, typeof strongFor[p] === 'string' ? strongFor[p] : '');
     // 차번호만 있으면 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 차번호로 찾음)
     $.phonerow.hidden = !p;
     $.phone.textContent = curPhone ? prettyPhone(curPhone) : '연락처에서 찾기';

@@ -52,8 +52,9 @@ object CarName {
         val s = snippet.replace(Regex("\\s+"), " ")
             .replace(Regex("봉고\\s?(Ⅲ|III|3)"), "봉고3") // 카호스 '봉고Ⅲ' → 사장님 방식 '봉고3 5855'
         if (s.isBlank()) return null
-        val plateAt = plateRange(s, plate)
-        val center = plateAt?.first ?: (s.length / 2)
+        // 차번호가 화면 여러 곳(탭 제목·목록·상세)에 나오므로 가장 가까운 곳 기준
+        val plates = plateRanges(s, plate)
+        val centers = if (plates.isEmpty()) listOf(s.length / 2) else plates.map { it.first }
         var best: Pair<Int, String>? = null // (거리, 모델)
         var bestAt = -1
         val taken = ArrayList<IntRange>() // 긴 이름이 차지한 자리 (트레일블레이저 안의 '레이' 제외)
@@ -66,12 +67,12 @@ object CarName {
                 val okBefore = !(m[0].isLetterOrDigit() && m[0].code < 128 && before.code < 128 && before.isLetterOrDigit())
                 val okAfter = !(m.last().isDigit() && after.isDigit())
                 // 차번호 안의 글자(예: 83레4472 의 '레')와 겹치는 건 제외
-                val inPlate = plateAt != null && i <= plateAt.last && i + m.length > plateAt.first
+                val inPlate = plates.any { i <= it.last && i + m.length > it.first }
                 val range = i until i + m.length
                 val inLonger = taken.any { it.first <= range.first && range.last <= it.last }
                 if (okBefore && okAfter && !inPlate) taken.add(range)
                 if (okBefore && okAfter && !inPlate && !inLonger) {
-                    val d = kotlin.math.abs(i - center)
+                    val d = centers.minOf { kotlin.math.abs(i - it) }
                     if (best == null || d < best.first || (d == best.first && m.length > best.second.length)) {
                         best = d to m; bestAt = i
                     }
@@ -103,9 +104,9 @@ object CarName {
     }
 
     /** 글 안에서 차번호 자리 (83머 4472 처럼 띄어 쓴 것도) */
-    private fun plateRange(s: String, plate: String): IntRange? {
+    private fun plateRanges(s: String, plate: String): List<IntRange> {
         val re = Regex(plate.toCharArray().joinToString("\\s?") { Regex.escape(it.toString()) })
-        return re.find(s)?.range
+        return re.findAll(s).map { it.range }.toList()
     }
 
     /** 연락처 이름. 차 이름을 못 찾으면 null (엉뚱한 이름으로 저장하지 않음) */

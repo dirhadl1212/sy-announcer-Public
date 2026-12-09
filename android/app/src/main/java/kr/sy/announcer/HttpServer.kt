@@ -102,7 +102,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val plate = Plates.normalize(param("plate"))
                         if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
-                        Contact.onFound(ctx, plate, param("phone").filter(Char::isDigit), json.optBoolean("strong", false))
+                        Contact.onFound(ctx, plate, param("phone").filter(Char::isDigit), json.optBoolean("strong", false), param("name").take(60))
                         respond(sock, 200, JSONObject().put("ok", true))
                     }
                     "/lookup" -> {
@@ -110,9 +110,9 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val plate = Plates.normalize(param("plate"))
                         if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
-                        val r = Contact.lookupBlocking(ctx, plate, param("info").take(2000))
-                        respond(sock, 200, JSONObject().put("ok", true).put("phone", r?.first ?: "")
-                            .put("strong", r?.second == true).put("answered", r != null))
+                        val r = Contact.lookupBlocking(ctx, plate, param("info").take(3000))
+                        respond(sock, 200, JSONObject().put("ok", true).put("phone", r?.phone ?: "")
+                            .put("strong", r?.strong == true).put("name", r?.name ?: "").put("answered", r != null))
                     }
                     "/save" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
@@ -120,7 +120,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         val plate = Plates.normalize(param("plate"))
                         if (!Plates.isPlate(plate) || !phone.startsWith("01") || !Phones.isPhone(phone))
                             return respond(sock, 400, JSONObject().put("ok", false))
-                        Contact.save(ctx, plate, phone, param("info").take(2000))
+                        Contact.save(ctx, plate, phone, param("info").take(3000))
                         respond(sock, 200, JSONObject().put("ok", true))
                     }
                     "/call", "/sms" -> {
@@ -130,7 +130,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         // 번호가 없으면 차번호로 휴대폰 연락처에서 찾음
                         if (phone.isNotEmpty() && !Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
                         if (plate == null && (path == "/sms" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
-                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, param("info").take(2000))
+                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, param("info").take(3000))
                         respond(sock, st, JSONObject().put("ok", st == 200))
                     }
                     "/stop" -> {

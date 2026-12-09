@@ -82,7 +82,8 @@ class CallReceiver : BroadcastReceiver() {
                 val r = ContactLookup.findDetailed(context, plate, intent.getStringExtra("info").orEmpty())
                 context.sendBroadcast(
                     Intent("kr.sy.announcer.FOUND").setPackage("kr.sy.announcer")
-                        .putExtra("plate", plate).putExtra("phone", r?.first ?: "").putExtra("strong", r?.second == true)
+                        .putExtra("plate", plate).putExtra("phone", r?.phone ?: "").putExtra("strong", r?.strong == true)
+                        .putExtra("name", r?.name ?: "")
                         .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
                     "kr.sy.announcer.permission.CALL"
                 )

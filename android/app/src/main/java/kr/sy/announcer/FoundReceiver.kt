@@ -10,6 +10,7 @@ class FoundReceiver : BroadcastReceiver() {
         val plate = Plates.normalize(intent.getStringExtra("plate").orEmpty())
         val phone = intent.getStringExtra("phone").orEmpty().filter(Char::isDigit)
         if (!Plates.isPlate(plate)) return
-        Contact.onFound(context.applicationContext, plate, phone, intent.getBooleanExtra("strong", false))
+        Contact.onFound(context.applicationContext, plate, phone, intent.getBooleanExtra("strong", false),
+            intent.getStringExtra("name").orEmpty())
     }
 }
