@@ -53,7 +53,7 @@ object Updater {
         try {
             if (c.responseCode != 200) return null
             val o = JSONObject(c.inputStream.bufferedReader().readText())
-            val code = o.optString("tag_name").trimStart('v', 'V').toLongOrNull() ?: return null
+            var code = o.optString("tag_name").trimStart('v', 'V').toLongOrNull() ?: return null
             val assets = o.optJSONArray("assets") ?: return null
             var main: String? = null
             var caller: String? = null
@@ -62,11 +62,20 @@ object Updater {
                 when (a.optString("name")) {
                     "sy-announcer.apk" -> main = a.getString("browser_download_url")
                     "sy-caller.apk" -> caller = a.getString("browser_download_url")
+                    // PC만 바뀐 릴리스는 앱 버전이 그대로 → 쓸데없는 업데이트 안 함
+                    "android-code.txt" -> readText(a.getString("browser_download_url"))?.trim()?.toLongOrNull()?.let { code = it }
                 }
             }
             return Release(code, o.optString("name"), o.optString("body"), main ?: return null, caller)
         } finally { c.disconnect() }
     }
+
+    private fun readText(url: String): String? = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = true
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        try { if (c.responseCode == 200) c.inputStream.bufferedReader().readText() else null } finally { c.disconnect() }
+    } catch (_: Exception) { null }
 
     @Volatile private var busy = false
 

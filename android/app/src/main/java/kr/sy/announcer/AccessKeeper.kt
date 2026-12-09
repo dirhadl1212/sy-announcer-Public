@@ -43,12 +43,7 @@ object AccessKeeper {
 
     fun cancel(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(7)
 
-    /** 가능하면 이 앱의 접근성 화면으로 바로, 안 되면 접근성 목록 */
-    fun settingsIntent(ctx: Context): Intent {
-        val detail = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
-            .putExtra(Intent.EXTRA_COMPONENT_NAME, component(ctx))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return if (detail.resolveActivity(ctx.packageManager) != null) detail
-        else Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    /** 접근성 설정 화면 (삼성은 '앱 바로 열기'를 막아서 목록 화면으로) */
+    fun settingsIntent(ctx: Context): Intent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }

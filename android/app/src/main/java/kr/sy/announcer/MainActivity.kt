@@ -349,7 +349,9 @@ class MainActivity : Activity() {
 
     private fun openAccessibility() {
         if (AccessKeeper.trySelfEnable(this)) { refresh(); return }
-        startActivity(AccessKeeper.settingsIntent(this))
+        try { startActivity(AccessKeeper.settingsIntent(this)) } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "설정 → 접근성 → 설치된 앱 → 안내방송 을 켜 주세요", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun askNotification() {

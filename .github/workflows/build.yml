@@ -17,12 +17,26 @@ jobs:
           echo "VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
           echo "VERSION_NAME=2.${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
           echo "EXT_VERSION=2.${GITHUB_RUN_NUMBER}.0" >> $GITHUB_ENV
+      # 태블릿·휴대폰 앱(android/)이 안 바뀌었으면 지난 APK를 그대로 씀 → 기기에 쓸데없는 업데이트가 안 감
+      - name: 안드로이드 앱 바뀌었는지
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TREE=$(git rev-parse HEAD:android)
+          echo "$TREE" > android-tree.txt
+          PREV=$(gh release download --pattern android-tree.txt --output - 2>/dev/null || true)
+          if [ -n "$PREV" ] && [ "$PREV" = "$TREE" ] && gh release download --pattern sy-announcer.apk --pattern sy-caller.apk --pattern android-code.txt; then
+            echo "ANDROID_SAME=1" >> $GITHUB_ENV
+          else
+            echo "$VERSION_CODE" > android-code.txt
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: 태블릿·휴대폰 APK
+        if: env.ANDROID_SAME != '1'
         working-directory: android
         run: |
           chmod +x gradlew
@@ -41,5 +55,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES="$(git log -1 --pretty=%B)"
-          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk sy-announcer-pc.zip sy-announcer-pc-setup.zip \
+          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk android-code.txt android-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
             --title "대기실 안내방송 ${VERSION_NAME}" --notes "$NOTES" --latest
