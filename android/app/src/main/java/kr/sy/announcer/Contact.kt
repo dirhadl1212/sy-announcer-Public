@@ -91,7 +91,8 @@ object Contact {
     /** 연락처에서 찾은 결과. phone이 ""이면 연락처에 없음 */
     data class Found(val phone: String, val strong: Boolean, val name: String, val at: Long = System.currentTimeMillis()) {
         /** 10분 지났거나, 번호는 있는데 연락처 이름이 비어 있으면(옛 버전이 보낸 것) 다시 찾기 */
-        val stale get() = System.currentTimeMillis() - at > 10 * 60_000L || (phone.isNotEmpty() && name.isEmpty())
+        val stale get() = System.currentTimeMillis() - at > (if (phone.isEmpty()) 60_000L else 10 * 60_000L) ||
+            (phone.isNotEmpty() && name.isEmpty())
     }
     /** 차번호 → 찾은 결과 */
     private val found = java.util.concurrent.ConcurrentHashMap<String, Found>()

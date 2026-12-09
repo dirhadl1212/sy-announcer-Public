@@ -48,23 +48,27 @@ class PlateService : AccessibilityService() {
 
     /** 차번호 바로 뒤(없으면 앞)에 붙어 나온 번호만 — 자동 저장은 이렇게 확실할 때만 */
     private val adjacentPhone: String?
-        get() {
-            val p = currentPlate ?: return null
-            val i = toks.indexOfFirst { it.isPlate && it.v == p }
-            if (i < 0) return null
-            return toks.drop(i + 1).takeWhile { !(it.isPlate && it.v != p) }.firstOrNull { !it.isPlate }?.v
-                ?: toks.take(i).takeLastWhile { !(it.isPlate && it.v != p) }.lastOrNull { !it.isPlate }?.v
+        get() = currentPlate?.let { afterPlate(it) }
+
+    /**
+     * 차번호 바로 뒤(다음 차번호 나오기 전)에 나온 번호. 차번호가 여러 곳에 나오면 나온 곳마다 봄.
+     * 앞쪽 번호는 보지 않음 — 카호스 목록에서는 윗줄 다른 고객 번호라서.
+     */
+    private fun afterPlate(p: String): String? {
+        for (i in toks.indices) {
+            if (!(toks[i].isPlate && toks[i].v == p)) continue
+            toks.drop(i + 1).takeWhile { !(it.isPlate && it.v != p) }.firstOrNull { !it.isPlate }?.let { return it.v }
         }
+        return null
+    }
 
     /** 지금 차량의 고객 전화번호: 같은 화면에서 그 차번호 바로 뒤(없으면 앞)에 나온 번호 */
     val currentPhone: String?
         get() {
             val p = currentPlate ?: return null
-            val i = toks.indexOfFirst { it.isPlate && it.v == p }
             val phones = toks.filter { !it.isPlate }.map { it.v }.distinct()
             val found = when {
-                i >= 0 -> toks.drop(i + 1).takeWhile { !(it.isPlate && it.v != p) }.firstOrNull { !it.isPlate }?.v
-                    ?: toks.take(i).lastOrNull { !it.isPlate }?.v
+                toks.any { it.isPlate && it.v == p } -> afterPlate(p)
                 toks.count { it.isPlate } == 0 && phones.size == 1 -> phones.first()
                 else -> null
             } ?: toks.filter { !it.isPlate && it.sel }.map { it.v }.distinct().singleOrNull()

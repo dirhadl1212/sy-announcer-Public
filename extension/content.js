@@ -74,20 +74,18 @@
     }
     lastText = text;
     const t = tokens(text);
-    const i = t.findIndex((x) => x.p && x.v === plate);
     let found = null;
     phoneStrong = false;
-    if (i >= 0) {
+    // 차번호가 여러 곳(탭 제목·목록·상세)에 나오므로 나온 곳마다 바로 옆 번호를 찾아봄
+    for (let i = 0; i < t.length && !found; i++) {
+      if (!(t[i].p && t[i].v === plate)) continue;
       for (let k = i + 1; k < t.length; k++) {
         if (t[k].p && t[k].v !== plate) break;
         if (!t[k].p) { found = t[k].v; break; }
       }
-      if (!found) for (let k = i - 1; k >= 0; k--) {
-        if (t[k].p && t[k].v !== plate) break;
-        if (!t[k].p) { found = t[k].v; break; }
-      }
-      phoneStrong = !!found;
+      // (앞쪽 번호는 보지 않음: 카호스 목록에서는 윗줄 다른 고객 번호라서)
     }
+    phoneStrong = !!found;
     if (!found) {
       const ph = uniq(t.filter((x) => !x.p).map((x) => x.v));
       if (ph.length === 1) found = ph[0];
