@@ -149,7 +149,7 @@ async function checkLocalUpdate() {
     /* 파일을 쓰는 도중이면 다음 확인 때 다시 */
   }
 }
-chrome.alarms.create('sy-update', { periodInMinutes: 10 });
+chrome.alarms.create('sy-update', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'sy-update') checkLocalUpdate();
 });

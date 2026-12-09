@@ -18,8 +18,8 @@ if not exist C:\sy-announcer-pc\manifest.json (
   pause
   exit /b 1
 )
-echo  2) 자동 업데이트 예약 (1시간마다)
-schtasks /Create /TN "SY-Announcer-Update" /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\sy-announcer-updater\update.ps1" /SC HOURLY /F >nul
+echo  2) 자동 업데이트 예약 (3분마다 확인)
+schtasks /Create /TN "SY-Announcer-Update" /TR "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\sy-announcer-updater\update.ps1" /SC MINUTE /MO 3 /F >nul
 echo.
 echo  설치 완료! 이제 크롬에서 한 번만 연결하면 됩니다.
 echo   - chrome://extensions 에서 개발자 모드 켜기
