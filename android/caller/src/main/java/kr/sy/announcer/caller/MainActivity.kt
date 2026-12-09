@@ -15,6 +15,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var btn: Button
+    private var asked = false
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 
@@ -36,13 +37,27 @@ class MainActivity : Activity() {
         col.addView(status)
         btn = Button(this).apply {
             text = "전화·문자·연락처 권한 허용"; isAllCaps = false; textSize = 16f
-            setOnClickListener { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS), 1) }
+            setOnClickListener {
+                if (asked) {
+                    // 한 번 거절하면 다시 묻지 않는 휴대폰이 있음 → 앱 설정 화면에서 직접 허용
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null)))
+                } else requestPermissions(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS), 1)
+            }
         }
         col.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(16f) })
         col.addView(TextView(this).apply {
-            text = "버전 " + packageManager.getPackageInfo(packageName, 0).versionName
-            textSize = 13f; setTextColor(Color.parseColor("#5B6773")); setPadding(0, dp(20f), 0, 0)
+            text = "지금 버전 " + packageManager.getPackageInfo(packageName, 0).versionName
+            textSize = 13f; setTextColor(Color.parseColor("#5B6773")); setPadding(0, dp(24f), 0, 0)
         })
+        // 도우미 새 버전 받기 (받은 파일을 열면 '업데이트' 설치 화면이 뜸)
+        col.addView(Button(this).apply {
+            text = "새 버전 받기 (업데이트)"; isAllCaps = false; textSize = 16f
+            setOnClickListener {
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/dirhadl1212/sy-announcer-Public/releases/latest/download/sy-caller.apk")))
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(8f) })
         setContentView(col)
     }
 
@@ -53,7 +68,9 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        asked = true
         refresh()
+        if (btn.visibility == android.view.View.VISIBLE) btn.text = "설정에서 권한 허용 (권한 → 연락처 · 전화 · SMS)"
     }
 
     private fun refresh() {
@@ -61,7 +78,8 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        status.text = if (ok) "✓ 준비 완료 — 원터치 전화·문자·연락처 자동 저장 사용 가능" else "✕ 전화·문자·연락처 권한이 필요합니다"
+        status.text = if (ok) "✓ 준비 완료 — 원터치 전화·문자·연락처 자동 저장 사용 가능"
+            else "✕ 아래 버튼을 눌러 권한을 허용하세요 (연락처 자동 저장에는 '연락처' 권한 필요)"
         status.setTextColor(Color.parseColor(if (ok) "#1F7A4D" else "#B3261E"))
         btn.visibility = if (ok) android.view.View.GONE else android.view.View.VISIBLE
     }
