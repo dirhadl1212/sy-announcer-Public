@@ -89,7 +89,10 @@ object Contact {
     // ───────── 화면에 번호가 없는 차량: 휴대폰 연락처에서 찾아 표시 ─────────
 
     /** 연락처에서 찾은 결과. phone이 ""이면 연락처에 없음 */
-    data class Found(val phone: String, val strong: Boolean, val name: String)
+    data class Found(val phone: String, val strong: Boolean, val name: String, val at: Long = System.currentTimeMillis()) {
+        /** 10분 지났거나, 번호는 있는데 연락처 이름이 비어 있으면(옛 버전이 보낸 것) 다시 찾기 */
+        val stale get() = System.currentTimeMillis() - at > 10 * 60_000L || (phone.isNotEmpty() && name.isEmpty())
+    }
     /** 차번호 → 찾은 결과 */
     private val found = java.util.concurrent.ConcurrentHashMap<String, Found>()
     private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -100,7 +103,7 @@ object Contact {
 
     /** 연락처에서 찾아 달라고 요청 (같은 차는 1분에 한 번) */
     fun lookup(ctx: Context, plate: String, info: String) {
-        if (found.containsKey(plate)) return
+        if (found[plate]?.stale == false) return
         val now = System.currentTimeMillis()
         val last = asked[plate]
         if (last != null && now - last < 60_000L) return
@@ -113,7 +116,7 @@ object Contact {
         } else send(ctx, "lookup", plate, "", info, quiet = true)
         // 10초 안에 답이 없으면 알려 줌
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (!found.containsKey(plate)) Status.post("휴대폰이 연락처 찾기에 답하지 않습니다. 휴대폰의 안내방송 앱과 '전화·문자 도우미'를 둘 다 새 버전으로 업데이트하세요.", false)
+            if (found[plate]?.stale != false) Status.post("휴대폰이 연락처 찾기에 답하지 않습니다. 휴대폰의 안내방송 앱과 '전화·문자 도우미'를 둘 다 새 버전으로 업데이트하세요.", false)
         }, 10_000L)
     }
 
@@ -142,14 +145,16 @@ object Contact {
 
     /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
     fun lookupBlocking(ctx: Context, plate: String, info: String): Found? {
-        found[plate]?.let { return it }
+        val old = found[plate]
+        if (old != null && !old.stale) return old
         asked.remove(plate)
         lookup(ctx, plate, info)
         val until = System.currentTimeMillis() + 10_000L
         while (System.currentTimeMillis() < until) {
-            found[plate]?.let { return it }
+            found[plate]?.let { if (it !== old) return it }
             Thread.sleep(250)
         }
+        if (old != null) return old
         asked.remove(plate) // 못 받았으면 다음에 다시 물어볼 수 있게
         return null
     }
