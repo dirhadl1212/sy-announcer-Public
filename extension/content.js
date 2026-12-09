@@ -531,9 +531,12 @@
   }
 
   /** 연결된 고객 이름이 '(이름 없음)'이면 true → 쏘렌토2795 형식으로 이름을 넣음 */
+  // 이름이 비었거나 '(이름 없음)' 또는 차번호 그대로(예: 59오8721)면 → LF8721 형식 이름으로 바꿈
+  const plateLike = (v) => /^(?:[가-힣]{2})?\s?\d{2,3}\s?[가-힣]\s?\d{4}$/.test(String(v || '').trim());
   const nameless = () => [...document.querySelectorAll('button[aria-label^="고객 정보 보기"]')]
-    .some((b) => isVisible(b) && /이름 없음/.test(b.getAttribute('aria-label') || ''));
-  const emptyName = (v) => !String(v || '').trim() || /^\(?이름 없음\)?$/.test(String(v).trim()) || String(v).trim() === '-';
+    .some((b) => isVisible(b) && (/이름 없음/.test(b.getAttribute('aria-label') || '') ||
+      plateLike((b.getAttribute('aria-label') || '').replace(/^고객 정보 보기:\s*/, ''))));
+  const emptyName = (v) => !String(v || '').trim() || /^\(?이름 없음\)?$/.test(String(v).trim()) || String(v).trim() === '-' || plateLike(v);
   /** 카호스 정비 상세에 '고객 미등록'이 보이면 true */
   const unregistered = () => [...document.querySelectorAll('button')].some((b) => btnText(b) === '고객 미등록' && isVisible(b));
 
