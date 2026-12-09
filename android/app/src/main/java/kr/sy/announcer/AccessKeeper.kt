@@ -1,6 +1,5 @@
 package kr.sy.announcer
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,13 +7,11 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.provider.Settings
 
 /**
  * 업데이트하면 안드로이드가 '차번호 자동인식'(접근성)을 꺼 버림.
- *  - PC에서 한 번 권한을 주면(pc-setup/휴대폰-자동켜기.bat) 업데이트 직후 앱이 스스로 다시 켬
- *  - 권한이 없으면 "눌러서 다시 켜기" 알림을 띄움
+ *  → "눌러서 다시 켜기" 알림을 띄움 (스스로 켜는 권한은 보안 검사가 악성앱으로 의심해서 쓰지 않음)
  */
 object AccessKeeper {
     private const val CH = "access"
@@ -26,22 +23,9 @@ object AccessKeeper {
         return enabled.split(':').any { it.startsWith("${ctx.packageName}/") }
     }
 
-    fun canSelfEnable(ctx: Context) =
-        ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+    fun canSelfEnable(ctx: Context) = false
 
-    /** 꺼져 있으면 스스로 켜기 (권한이 있을 때만). 켰으면 true */
-    fun trySelfEnable(ctx: Context): Boolean {
-        if (isOn(ctx)) return true
-        if (!canSelfEnable(ctx)) return false
-        return try {
-            val cr = ctx.contentResolver
-            val cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-            val list = cur.split(':').filter { it.isNotBlank() && !it.startsWith("${ctx.packageName}/") } + component(ctx)
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list.joinToString(":"))
-            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-            true
-        } catch (_: Exception) { false }
-    }
+    fun trySelfEnable(ctx: Context): Boolean = isOn(ctx)
 
     /** 업데이트·재부팅 직후: 다시 켜거나, 못 켜면 알림 */
     fun ensure(ctx: Context) {

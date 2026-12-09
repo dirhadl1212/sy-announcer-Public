@@ -8,13 +8,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.ProgressBar
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -203,57 +203,22 @@ object Updater {
         } catch (_: Exception) { out.delete(); null }
     }
 
-    /** 확인 버튼 없이 설치 요청 (안드로이드 12+, 이 앱이 설치한 앱이면 그대로 설치됨) */
+    /** 받아 둔 설치 파일로 안드로이드 기본 설치 화면 열기 (앱이 화면에 없으면 알림으로) */
     private fun install(ctx: Context, apk: File, pkg: String) {
-        val pi = ctx.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(pkg)
-        // '확인 없이 설치' 권한은 삼성·구글 보안이 악성앱으로 의심해 쓰지 않음 → 알림의 '설치' 한 번만 누르면 됨
-        val id = pi.createSession(params)
-        pi.openSession(id).use { s ->
-            s.openWrite("base.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                s.fsync(out)
-            }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val pending = PendingIntent.getBroadcast(ctx, id, Intent(ctx, InstallReceiver::class.java).putExtra("pkg", pkg), flags)
-            s.commit(pending.intentSender)
-        }
-    }
-}
-
-/** 설치 결과: 확인이 필요하면 확인 화면(또는 알림), 실패하면 알림 */
-class InstallReceiver : android.content.BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent) {
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val pkg = intent.getStringExtra("pkg").orEmpty()
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         val who = if (pkg == Contact.HELPER_PKG) "전화·문자 도우미" else "안내방송 앱"
+        if (ctx is Activity) { main.post { try { ctx.startActivity(view) } catch (_: Exception) {} }; return }
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("update", "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT))
-        when (status) {
-            PackageInstaller.STATUS_SUCCESS -> {}
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION")
-                val confirm = (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try { ctx.startActivity(confirm) } catch (_: Exception) {}
-                val pi = PendingIntent.getActivity(ctx, pkg.hashCode(), confirm,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                nm.notify(pkg.hashCode(), Notification.Builder(ctx, "update")
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("$who 새 버전 설치")
-                    .setContentText("새 버전을 받아 두었습니다. 눌러서 '설치'만 누르세요.")
-                    .setContentIntent(pi).setAutoCancel(true).build())
-            }
-            else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                nm.notify(pkg.hashCode() + 1, Notification.Builder(ctx, "update")
-                    .setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle("$who 업데이트 실패")
-                    .setContentText(msg.ifBlank { "앱에서 '업데이트 확인'을 눌러 다시 해 주세요." })
-                    .setAutoCancel(true).build())
-            }
-        }
+        nm.createNotificationChannel(NotificationChannel(CH, "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT))
+        val pi = PendingIntent.getActivity(ctx, pkg.hashCode(), view,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(pkg.hashCode(), Notification.Builder(ctx, CH)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("$who 새 버전 받아 둠")
+            .setContentText("눌러서 '설치'만 누르세요")
+            .setContentIntent(pi).setAutoCancel(true).build())
     }
 }
