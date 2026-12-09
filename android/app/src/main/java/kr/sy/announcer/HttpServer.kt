@@ -97,6 +97,23 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         prefs.phoneSeen = System.currentTimeMillis()
                         respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takeInbox()))
                     }
+                    "/found" -> {
+                        // 휴대폰이 연락처에서 찾은 번호를 알려 줌
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val plate = Plates.normalize(param("plate"))
+                        if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
+                        Contact.onFound(ctx, plate, param("phone").filter(Char::isDigit), json.optBoolean("strong", false))
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
+                    "/lookup" -> {
+                        // PC: 화면에 번호가 없는 차량 → 휴대폰 연락처에서 찾기
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val plate = Plates.normalize(param("plate"))
+                        if (!Plates.isPlate(plate)) return respond(sock, 400, JSONObject().put("ok", false))
+                        val r = Contact.lookupBlocking(ctx, plate, param("info").take(2000))
+                        respond(sock, 200, JSONObject().put("ok", true).put("phone", r?.first ?: "")
+                            .put("strong", r?.second == true).put("answered", r != null))
+                    }
                     "/save" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val phone = param("phone").filter(Char::isDigit)

@@ -67,7 +67,8 @@ class PlateService : AccessibilityService() {
                 else -> null
             } ?: toks.filter { !it.isPlate && it.sel }.map { it.v }.distinct().singleOrNull()
             if (found != null) phoneFor[p] = found
-            return found ?: phoneFor[p]
+            // 화면에 없으면 휴대폰 연락처에서 찾은 번호
+            return found ?: phoneFor[p] ?: Contact.foundFor(p)?.first
         }
 
     override fun onServiceConnected() {
@@ -76,6 +77,7 @@ class PlateService : AccessibilityService() {
         prefs = Prefs(this)
         overlay = Overlay(this, prefs)
         AnnounceService.start(this)
+        Contact.onFoundListener = { handler.post { render() } }
         scan()
     }
 
@@ -91,6 +93,7 @@ class PlateService : AccessibilityService() {
 
     override fun onDestroy() {
         connected = false
+        Contact.onFoundListener = null
         overlay?.remove()
         overlay = null
         super.onDestroy()
@@ -182,8 +185,11 @@ class PlateService : AccessibilityService() {
             auto.source == "many" -> "차량이 여러 대 보입니다. 방송할 차량을 누르세요."
             else -> "화면에서 차번호를 찾지 못했습니다."
         }
-        overlay?.update(p, src, auto.candidates, manualPlate != null, currentPhone)
+        val ph = currentPhone
+        overlay?.update(p, src, auto.candidates, manualPlate != null, ph)
         scheduleSave(p)
+        // 화면에 번호가 없으면 휴대폰 연락처에서 찾아서 표시
+        if (p != null && ph == null) Contact.lookup(this, p, snippet(p))
     }
 
     // 같은 차량·번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (잠깐 스친 화면은 저장 안 함)

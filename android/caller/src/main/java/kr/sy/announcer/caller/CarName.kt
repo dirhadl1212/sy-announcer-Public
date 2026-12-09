@@ -50,6 +50,7 @@ object CarName {
     /** 차번호 주변 글에서 짧은 차 이름 (못 찾으면 null) */
     fun shortModel(snippet: String, plate: String): String? {
         val s = snippet.replace(Regex("\\s+"), " ")
+            .replace(Regex("봉고\\s?(Ⅲ|III|3)"), "봉고3") // 카호스 '봉고Ⅲ' → 사장님 방식 '봉고3 5855'
         if (s.isBlank()) return null
         val plateAt = plateRange(s, plate)
         val center = plateAt?.first ?: (s.length / 2)

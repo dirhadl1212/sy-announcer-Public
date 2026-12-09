@@ -16,6 +16,7 @@ import android.widget.Toast
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == "kr.sy.announcer.caller.SAVE") return saveContact(context, intent)
+        if (intent.action == "kr.sy.announcer.caller.LOOKUP") return lookup(context, intent)
         val sms = intent.action == "kr.sy.announcer.caller.SMS"
         val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
         var phone = intent.getStringExtra("phone")?.filter(Char::isDigit).orEmpty()
@@ -65,6 +66,26 @@ class CallReceiver : BroadcastReceiver() {
                         Toast.makeText(context, "연락처 저장: ${r.name}", Toast.LENGTH_SHORT).show()
                     }
                 }
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+
+    /** 화면에 번호가 없는 차량: 연락처에서 찾아 안내방송 앱에 알려 줌 (플로팅 창에 번호 표시·카호스에 등록) */
+    private fun lookup(context: Context, intent: Intent) {
+        val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
+        if (plate.isEmpty() || context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
+        val pending = goAsync()
+        Thread {
+            try {
+                val r = ContactLookup.findDetailed(context, plate, intent.getStringExtra("info").orEmpty())
+                context.sendBroadcast(
+                    Intent("kr.sy.announcer.FOUND").setPackage("kr.sy.announcer")
+                        .putExtra("plate", plate).putExtra("phone", r?.first ?: "").putExtra("strong", r?.second == true)
+                        .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                    "kr.sy.announcer.permission.CALL"
+                )
             } finally {
                 pending.finish()
             }

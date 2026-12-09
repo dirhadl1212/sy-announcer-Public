@@ -14,7 +14,10 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 object ContactLookup {
     private val PLATE = Regex("^(?:[가-힣]{2})?(\\d{2,3})([가-힣])(\\d{4})$")
 
-    fun find(ctx: Context, plate: String, snippet: String = ""): String? {
+    fun find(ctx: Context, plate: String, snippet: String = ""): String? = findDetailed(ctx, plate, snippet)?.first
+
+    /** (번호, 확실한지). 확실 = 연락처 이름이 차 이름+뒤4자리(K3 0474) 또는 차번호 전체와 맞음 */
+    fun findDetailed(ctx: Context, plate: String, snippet: String = ""): Pair<String, Boolean>? {
         val m = PLATE.matchEntire(plate) ?: return null
         val full = "${m.groupValues[1]}${m.groupValues[2]}${m.groupValues[3]}"
         val short = "${m.groupValues[2]}${m.groupValues[3]}"
@@ -47,6 +50,6 @@ object ContactLookup {
         }
         // 뒤 4자리만 맞으면 그런 연락처가 하나뿐일 때만 (다른 고객에게 걸지 않게)
         if (bestScore < 5 && only4.size != 1) return null
-        return best
+        return best?.let { it to (bestScore >= 10) }
     }
 }

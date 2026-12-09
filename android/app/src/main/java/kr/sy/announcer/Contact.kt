@@ -32,6 +32,7 @@ object Contact {
     private const val HELPER_ACTION = "kr.sy.announcer.caller.CALL"
     private const val HELPER_SMS = "kr.sy.announcer.caller.SMS"
     private const val HELPER_SAVE = "kr.sy.announcer.caller.SAVE"
+    private const val HELPER_LOOKUP = "kr.sy.announcer.caller.LOOKUP"
     private val recentSms = HashMap<String, Long>()
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
@@ -83,6 +84,62 @@ object Contact {
         synchronized(savedKeys) { if (!savedKeys.add("$plate/$phone")) return }
         if (dialsHere(ctx)) { saveHere(ctx, plate, phone, info); return }
         send(ctx, "save", plate, phone, info, quiet = true)
+    }
+
+    // ───────── 화면에 번호가 없는 차량: 휴대폰 연락처에서 찾아 표시 ─────────
+
+    /** 차번호 → (번호, 확실한지). 번호가 ""이면 연락처에 없음 */
+    private val found = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Boolean>>()
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** 찾은 번호가 오면 플로팅 창을 다시 그림 */
+    @Volatile var onFoundListener: (() -> Unit)? = null
+
+    fun foundFor(plate: String?): Pair<String, Boolean>? = plate?.let { found[it] }?.takeIf { it.first.isNotEmpty() }
+
+    /** 연락처에서 찾아 달라고 요청 (같은 차는 1분에 한 번) */
+    fun lookup(ctx: Context, plate: String, info: String) {
+        if (found.containsKey(plate)) return
+        val now = System.currentTimeMillis()
+        val last = asked[plate]
+        if (last != null && now - last < 60_000L) return
+        asked[plate] = now
+        if (dialsHere(ctx)) { lookupHere(ctx, plate, info); return }
+        send(ctx, "lookup", plate, "", info, quiet = true)
+    }
+
+    private fun lookupHere(ctx: Context, plate: String, info: String) {
+        if (!helperInstalled(ctx)) return
+        ctx.sendBroadcast(
+            Intent(HELPER_LOOKUP).setPackage(HELPER_PKG).putExtra("plate", plate).putExtra("info", info)
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+            "kr.sy.announcer.permission.CALL"
+        )
+    }
+
+    /** 도우미(휴대폰)나 휴대폰→태블릿으로 찾은 결과가 옴 */
+    fun onFound(ctx: Context, plate: String, phone: String, strong: Boolean) {
+        found[plate] = phone to strong
+        onFoundListener?.invoke()
+        // 휴대폰이면 태블릿에도 알려 줌 (태블릿·PC 플로팅 창에 표시)
+        val p = Prefs(ctx)
+        if (isPhone(ctx) && p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
+            post(p.forwardHost, "/found", JSONObject().put("code", p.forwardCode).put("plate", plate)
+                .put("phone", phone).put("strong", strong)) {}
+        }
+    }
+
+    /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
+    fun lookupBlocking(ctx: Context, plate: String, info: String): Pair<String, Boolean>? {
+        found[plate]?.let { return it }
+        asked.remove(plate)
+        lookup(ctx, plate, info)
+        val until = System.currentTimeMillis() + 10_000L
+        while (System.currentTimeMillis() < until) {
+            found[plate]?.let { return it }
+            Thread.sleep(250)
+        }
+        asked.remove(plate) // 못 받았으면 다음에 다시 물어볼 수 있게
+        return null
     }
 
     /** 태블릿이면 보관함에 넣고, 태블릿으로 보내는 기기면 태블릿에 보냄 */
@@ -141,6 +198,7 @@ object Contact {
             "call" -> callHere(ctx, plate, phone, info, pressedHere = false)
             "sms" -> openSms(ctx, plate ?: "", phone, info, pressedHere = false)
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
+            "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
         }
     }
 

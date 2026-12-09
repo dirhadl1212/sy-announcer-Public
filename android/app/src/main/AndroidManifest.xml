@@ -70,6 +70,15 @@
         </service>
 
         <receiver
+            android:name=".FoundReceiver"
+            android:exported="true"
+            android:permission="kr.sy.announcer.permission.CALL">
+            <intent-filter>
+                <action android:name="kr.sy.announcer.FOUND" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
