@@ -141,8 +141,16 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         // 번호가 없으면 차번호로 휴대폰 연락처에서 찾음
                         if (phone.isNotEmpty() && !Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
                         if (plate == null && (path != "/call" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
-                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, param("info").take(3000))
+                        // 사진 문자는 PC가 보낸 사진 목록을 함께 넘김
+                        val info = if (path == "/photo") param("photos").take(30000) else param("info").take(3000)
+                        val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, info)
                         respond(sock, st, JSONObject().put("ok", st == 200))
+                    }
+                    "/photos" -> {
+                        // PC 크롬 카호스 화면에서 읽은 차량별 정비 사진 목록 보관
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        json.optJSONArray("orders")?.let { PhotoCache.put(it) }
+                        respond(sock, 200, JSONObject().put("ok", true))
                     }
                     "/stop" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))

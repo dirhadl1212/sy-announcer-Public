@@ -34,7 +34,8 @@ object PhotoMms {
     private fun mmsDir(ctx: Context) = File(ctx.cacheDir, "mms").apply { mkdirs() }
     private fun uriOf(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
 
-    fun send(ctx: Context, plate: String, screenPhone: String?) {
+    /** info: PC 카호스 화면에서 받은 사진 목록 {"mobile","photos":[{url,type}]} (없으면 휴대폰 카호스 로그인으로) */
+    fun send(ctx: Context, plate: String, screenPhone: String?, info: String = "") {
         if (busy) { Status.post("사진 문자를 보내는 중입니다. 잠시만 기다려 주세요.", false); return }
         if (!Contact.helperInstalled(ctx) || Contact.helperOutdated(ctx)) {
             Status.post("사진 문자를 보내려면 '성열카 매니저 도우미'를 설치(업데이트)하세요.", false); return
@@ -43,16 +44,26 @@ object PhotoMms {
         val app = ctx.applicationContext
         Status.post("${Plates.pretty(plate)} 카호스에서 정비 사진 찾는 중…", true)
         thread(name = "photo-mms") {
-            try { run(app, plate, screenPhone) }
+            try { run(app, plate, screenPhone, info) }
             catch (e: Carhos.LoginError) { Status.post(e.message ?: "카호스 로그인 오류", false) }
             catch (e: Exception) { Status.post("사진 문자를 보내지 못했습니다: ${e.message}", false) }
             finally { busy = false }
         }
     }
 
-    private fun run(ctx: Context, plate: String, screenPhone: String?) {
-        val order = Carhos.findOrder(ctx, plate)
-            ?: return Status.post("카호스 최근 정비 목록에서 ${Plates.pretty(plate)} 을(를) 찾지 못했습니다.", false)
+    private fun fromInfo(plate: String, info: String): Carhos.Order? = try {
+        val o = org.json.JSONObject(info)
+        val arr = PhotoCache.clean(o.optJSONArray("photos"))
+        val photos = (0 until arr.length()).map { arr.getJSONObject(it) }.map { Carhos.Photo(it.getString("url"), it.optString("type")) }
+        Carhos.Order(0, o.optString("plate").ifBlank { plate }, "", o.optString("mobile").filter(Char::isDigit).ifBlank { null }, photos)
+    } catch (_: Exception) { null }
+
+    private fun run(ctx: Context, plate: String, screenPhone: String?, info: String) {
+        val order = (if (info.isNotBlank()) fromInfo(plate, info) else null)
+            ?: (if (Carhos.loggedIn(ctx)) Carhos.findOrder(ctx, plate) else null)
+            ?: return Status.post(
+                if (Carhos.loggedIn(ctx)) "카호스 최근 정비 목록에서 ${Plates.pretty(plate)} 을(를) 찾지 못했습니다."
+                else "${Plates.pretty(plate)} 사진 목록이 없습니다. PC 크롬 카호스에서 이 차량(또는 정비 목록)을 한 번 열어 주세요.", false)
         val phone = order.mobile ?: screenPhone?.takeIf { Phones.isPhone(it) }
             ?: return Status.post("${Plates.pretty(plate)} 고객 휴대폰 번호가 카호스에 없습니다.", false)
         if (order.photos.isEmpty())

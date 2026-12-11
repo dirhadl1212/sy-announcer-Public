@@ -229,7 +229,10 @@ object Contact {
 
     /** 정비 사진 문자: 휴대폰이면 바로, 태블릿·PC 쪽이면 휴대폰으로 넘김 */
     fun photo(ctx: Context, plate: String, phone: String) {
-        if (dialsHere(ctx)) { PhotoMms.send(ctx, plate, phone.ifBlank { null }); return }
+        // 휴대폰에 카호스 로그인이 있으면 바로, 없으면 태블릿(PC 카호스 화면에서 받은 사진 목록 보관)을 거쳐서
+        if (dialsHere(ctx) && (Carhos.loggedIn(ctx) || !Prefs(ctx).forward)) {
+            PhotoMms.send(ctx, plate, phone.ifBlank { null }, ""); return
+        }
         send(ctx, "photo", plate, phone, "")
     }
 
@@ -257,7 +260,22 @@ object Contact {
     fun phoneOnline() = System.currentTimeMillis() - phoneSeen < 70_000L
 
     /** /call, /sms 요청 처리 (PC·휴대폰·태블릿 화면에서 온 것). 반환: HTTP 상태 코드 */
-    fun handle(ctx: Context, action: String, plate: String?, phone: String, info: String = ""): Int {
+    fun handle(ctx: Context, action: String, plate: String?, phone0: String, info0: String = ""): Int {
+        var phone = phone0
+        var info = info0
+        if (action == "photo" && plate != null) {
+            // 사진 목록이 안 왔으면 태블릿 보관함(PC 카호스 화면에서 받은 것)에서
+            val given = info.trim()
+            val obj = when {
+                given.startsWith("[") -> org.json.JSONObject().put("photos", PhotoCache.clean(org.json.JSONArray(given)))
+                given.startsWith("{") -> org.json.JSONObject(given)
+                else -> PhotoCache.get(plate)
+            }
+            if (obj != null) {
+                if (phone.isBlank()) phone = obj.optString("mobile").filter(Char::isDigit)
+                info = obj.toString()
+            }
+        }
         val job = JSONObject().put("action", action).put("plate", plate ?: "").put("phone", phone).put("info", info)
         // 담당 휴대폰이 연결돼 있으면 항상 그쪽으로 (LTE 태블릿이어도 태블릿에서 걸지 않음)
         if (!Prefs(ctx).forward && phoneOnline()) {
@@ -279,7 +297,7 @@ object Contact {
             "sms" -> openSms(ctx, plate ?: "", phone, info, pressedHere = false)
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
-            "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null })
+            "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
         }
     }
 

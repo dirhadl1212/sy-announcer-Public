@@ -740,6 +740,40 @@
       : '차량이 여러 대 보일 때, 입고 프로그램에서 선택한 차량 번호가 표시되는 곳을 한 번 지정해 두면 정확해집니다.';
   }
 
+  // ───────── 카호스 정비 사진 목록 (carhos-hook.js가 화면 응답에서 읽어 줌) ─────────
+  const orderCache = {}; // 차번호(띄어쓰기 없음) → { plate, mobile, photos:[{url,type}], time }
+  let pushTimer = null;
+  const pushQueue = {};
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || !Array.isArray(e.data.__syOrders)) return;
+    for (const o of e.data.__syOrders) {
+      const key = norm(o.plate || '');
+      if (!key) continue;
+      const prev = orderCache[key];
+      // 같은 차가 여러 번 정비했으면 최근 것 (목록은 최근 순)
+      if (prev && !o.mediaOnly && prev.id && o.id && prev.id > o.id) continue;
+      const cur = { ...(prev || {}), ...o };
+      if (o.photos == null && prev) cur.photos = prev.photos;
+      if (o.mediaOnly && prev) { cur.mobile = prev.mobile; cur.customer = prev.customer; }
+      orderCache[key] = cur;
+      if (cur.photos && cur.photos.length) pushQueue[key] = cur;
+    }
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushOrders, 2000);
+  });
+  function pushOrders() {
+    const list = Object.values(pushQueue).slice(0, 100);
+    for (const k of Object.keys(pushQueue)) delete pushQueue[k];
+    if (!list.length || !String(settings.tabletHost || '').trim()) return;
+    remote('photos', { orders: list.map((o) => ({ plate: o.plate, mobile: o.mobile || '', photos: o.photos || [] })) });
+  }
+  function cachedOrder(plate) {
+    const k = norm(plate || '');
+    if (orderCache[k]) return orderCache[k];
+    const tail = k.slice(-5);
+    return Object.values(orderCache).find((o) => norm(o.plate).slice(-5) === tail) || null;
+  }
+
   function setLog(text, err = false) {
     $.log.textContent = text;
     $.log.classList.toggle('err', err);
@@ -979,6 +1013,7 @@
         if (settings.output === 'tablet') remote('stop');
       } else if (act === 'call' || act === 'sms' || act === 'photo') {
         const plate = currentPlate();
+        const co = act === 'photo' ? cachedOrder(plate) : null;
         if (!plate) return setLog('차번호가 없습니다.', true);
         if (!String(settings.tabletHost || '').trim()) {
           $.cfg.hidden = false;
@@ -986,7 +1021,11 @@
         }
         setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : act === 'photo' ? '휴대폰으로 정비 사진 문자 요청 중…' : '휴대폰으로 완료 문자 요청 중…');
         const who = curPhone ? prettyPhone(curPhone) : `${pretty(plate)} (연락처)`;
-        remote(act, { plate, phone: curPhone || '', info: snippet(plate) }).then((r) => {
+        if (act === 'photo' && co && co.photos && !co.photos.length) return setLog(`${pretty(plate)} 에 보낼 정비 사진이 없습니다. (차번호·계기판 사진은 보내지 않음)`, true);
+        const extra = act === 'photo' && co
+          ? { phone: co.mobile || curPhone || '', photos: JSON.stringify(co.photos || []) }
+          : { phone: curPhone || '' };
+        remote(act, { plate, ...extra, info: snippet(plate) }).then((r) => {
           if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.`
             : act === 'photo' ? `${nowTime()}  ${pretty(plate)} 정비 사진 문자를 휴대폰에서 보냅니다. (차번호·계기판 사진 제외)`
             : `${nowTime()}  ${who} 완료 문자 보냄`);
