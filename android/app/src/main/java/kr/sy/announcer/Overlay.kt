@@ -80,10 +80,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
     private val doneBtn = bigButton("정비 완료 호출", Color.parseColor("#1F7A4D"))
     private val checkBtn = bigButton("작업장 호출 (점검 안내)", Color.parseColor("#B35C00"))
-    // 사진 문자는 휴대폰에서만 (카호스 로그인·문자 발송이 휴대폰에 있음)
-    private val photoBtn = bigButton("📷 정비 사진 문자", Color.parseColor("#1F5FA8")).apply {
-        visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
-    }
+    // 정비 사진 문자: 어느 기기에서 눌러도 휴대폰(카호스 로그인·문자 발송 담당)에서 나감
+    private val photoBtn = bigButton("📷 정비 사진 문자", Color.parseColor("#1F5FA8"))
     private val stopBtn = Button(svc).apply {
         text = "방송 멈추기"; textSize = 14f; setTextColor(Color.parseColor("#B3261E")); isAllCaps = false; stateListAnimator = null
         background = round(Color.WHITE, 9f, 2, Color.parseColor("#B3261E"))

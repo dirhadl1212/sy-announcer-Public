@@ -287,6 +287,7 @@
         <span data-phone></span>
         <button class="pbtn call" data-act="call">📞 휴대폰으로 전화</button>
         <button class="pbtn" data-act="sms">완료 문자</button>
+        <button class="pbtn call" data-act="photo">📷 사진 문자</button>
       </div>
       <button class="btn go" data-act="done">정비 완료 호출</button>
       <button class="btn warn" data-act="check">작업장 호출 (점검 안내)</button>
@@ -976,17 +977,19 @@
       else if (act === 'stop') {
         chrome.runtime.sendMessage({ type: 'stop' }).catch(() => {});
         if (settings.output === 'tablet') remote('stop');
-      } else if (act === 'call' || act === 'sms') {
+      } else if (act === 'call' || act === 'sms' || act === 'photo') {
         const plate = currentPlate();
         if (!plate) return setLog('차번호가 없습니다.', true);
         if (!String(settings.tabletHost || '').trim()) {
           $.cfg.hidden = false;
           return setLog(TABLET_ERR.nohost, true);
         }
-        setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : '휴대폰으로 완료 문자 요청 중…');
+        setLog(act === 'call' ? '휴대폰으로 전화 연결 보내는 중…' : act === 'photo' ? '휴대폰으로 정비 사진 문자 요청 중…' : '휴대폰으로 완료 문자 요청 중…');
         const who = curPhone ? prettyPhone(curPhone) : `${pretty(plate)} (연락처)`;
         remote(act, { plate, phone: curPhone || '', info: snippet(plate) }).then((r) => {
-          if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.` : `${nowTime()}  ${who} 완료 문자 보냄`);
+          if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.`
+            : act === 'photo' ? `${nowTime()}  ${pretty(plate)} 정비 사진 문자를 휴대폰에서 보냅니다. (차번호·계기판 사진 제외)`
+            : `${nowTime()}  ${who} 완료 문자 보냄`);
           else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
           else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
         });

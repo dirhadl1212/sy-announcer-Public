@@ -227,13 +227,23 @@ object Contact {
         }
     }
 
+    /** 정비 사진 문자: 휴대폰이면 바로, 태블릿·PC 쪽이면 휴대폰으로 넘김 */
+    fun photo(ctx: Context, plate: String, phone: String) {
+        if (dialsHere(ctx)) { PhotoMms.send(ctx, plate, phone.ifBlank { null }); return }
+        send(ctx, "photo", plate, phone, "")
+    }
+
     /** 저장 요청이 휴대폰까지 못 갔으면 다음에 다시 보내게 */
     private fun forget(plate: String?, phone: String) {
         synchronized(savedKeys) { savedKeys.remove("$plate/$phone") }
     }
 
     private fun result(action: String, status: Int) = when (status) {
-        200 -> if (action == "call") "휴대폰에서 전화를 겁니다." else "휴대폰에서 완료 문자를 보냅니다."
+        200 -> when (action) {
+            "call" -> "휴대폰에서 전화를 겁니다."
+            "photo" -> "휴대폰에서 정비 사진 문자를 보냅니다. (결과는 휴대폰 성열카 매니저에 표시)"
+            else -> "휴대폰에서 완료 문자를 보냅니다."
+        }
         403 -> "연결 코드가 맞지 않습니다."
         409 -> "휴대폰이 연결되어 있지 않습니다. 휴대폰 앱이 켜져 있고 같은 와이파이인지 확인하세요."
         else -> "태블릿에 연결하지 못했습니다."
@@ -269,6 +279,7 @@ object Contact {
             "sms" -> openSms(ctx, plate ?: "", phone, info, pressedHere = false)
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
+            "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null })
         }
     }
 

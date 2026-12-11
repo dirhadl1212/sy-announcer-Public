@@ -134,13 +134,13 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         val msg = Contact.saveBlocking(ctx, plate, phone, param("info").take(3000))
                         respond(sock, 200, JSONObject().put("ok", true).put("msg", msg ?: ""))
                     }
-                    "/call", "/sms" -> {
+                    "/call", "/sms", "/photo" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         val phone = param("phone").filter(Char::isDigit)
                         val plate = Plates.normalize(param("plate")).takeIf { Plates.isPlate(it) }
                         // 번호가 없으면 차번호로 휴대폰 연락처에서 찾음
                         if (phone.isNotEmpty() && !Phones.isPhone(phone)) return respond(sock, 400, JSONObject().put("ok", false).put("error", "phone"))
-                        if (plate == null && (path == "/sms" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
+                        if (plate == null && (path != "/call" || phone.isEmpty())) return respond(sock, 400, JSONObject().put("ok", false).put("error", "plate"))
                         val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, param("info").take(3000))
                         respond(sock, st, JSONObject().put("ok", st == 200))
                     }
