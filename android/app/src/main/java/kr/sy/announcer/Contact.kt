@@ -66,13 +66,21 @@ object Contact {
     /** 이 기기에서 직접 전화·문자를 낼지: 담당 휴대폰이거나, 연결된 휴대폰 없이 혼자 쓰는 휴대폰 */
     private fun dialsHere(ctx: Context) = isPhone(ctx) && (Prefs(ctx).forward || !phoneOnline())
 
+    /** 휴대폰에서 눌렀어도 태블릿이 있으면 태블릿을 거쳐 카호스 번호로 */
+    private fun viaHub(ctx: Context): Boolean {
+        val p = Prefs(ctx)
+        return isPhone(ctx) && p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)
+    }
+
     fun call(ctx: Context, plate: String?, phone: String, info: String = "") {
+        if (plate != null && viaHub(ctx)) { send(ctx, "call", plate, phone, info); return }
         if (dialsHere(ctx)) { callHere(ctx, plate, phone, info, pressedHere = true); return }
         send(ctx, "call", plate, phone, info)
     }
 
     /** '완료 문자'를 누름 */
     fun sms(ctx: Context, plate: String, phone: String, info: String = "") {
+        if (viaHub(ctx)) { send(ctx, "sms", plate, phone, info); return }
         if (dialsHere(ctx)) { openSms(ctx, plate, phone, info, pressedHere = true); return }
         send(ctx, "sms", plate, phone, info)
     }
@@ -270,6 +278,11 @@ object Contact {
             photoViaPc(plate, phone, info)
             return 200
         }
+        // 전화·문자: 카호스에 등록된 번호로만 (연락처 이름은 고객 이름과 다를 수 있어 쓰지 않음)
+        if ((action == "sms" || action == "call") && plate != null && !Prefs(ctx).forward && !isPhone(ctx) && phoneOnline()) {
+            numberViaPc(action, plate, phone, info)
+            return 200
+        }
         if (action == "photo" && plate != null) {
             // 사진 목록이 안 왔으면 태블릿 보관함(PC 카호스 화면에서 받은 것)에서
             val given = info.trim()
@@ -327,6 +340,28 @@ object Contact {
         return out
     }
 
+    /** 카호스 번호: PC가 받아 둔 목록에서 (없으면 PC에 새로 받아 오게 한 뒤). 그래도 없으면 화면에서 읽은 번호 */
+    private fun numberViaPc(action: String, plate: String, screenPhone: String, info: String) {
+        thread(name = "number-pc") {
+            var mobile = PhotoCache.get(plate)?.optString("mobile")?.filter(Char::isDigit).orEmpty()
+            if (mobile.isEmpty() && pcOnline()) {
+                val t0 = System.currentTimeMillis()
+                pcInbox.offer(JSONObject().put("action", "refresh").put("plate", plate).put("at", t0))
+                Status.post("${Plates.pretty(plate)} 카호스에서 고객 번호 확인 중…", true)
+                PhotoCache.waitNewer(plate, t0, 30_000L)
+                mobile = PhotoCache.get(plate)?.optString("mobile")?.filter(Char::isDigit).orEmpty()
+            }
+            val phone = mobile.ifEmpty { screenPhone }
+            if (phone.isEmpty() && action == "sms") {
+                Status.post("${Plates.pretty(plate)}: 카호스에 고객 전화번호가 없어 문자를 보내지 않았습니다.", false)
+                return@thread
+            }
+            inbox.offer(JSONObject().put("action", action).put("plate", plate).put("phone", phone)
+                .put("info", info).put("at", System.currentTimeMillis()))
+            Status.post(if (action == "call") "${Phones.pretty(phone)} 휴대폰에서 전화를 겁니다." else "${Phones.pretty(phone)} 휴대폰에서 완료 문자를 보냅니다.", false)
+        }
+    }
+
     private fun photoViaPc(plate: String, phone0: String, given: String) {
         thread(name = "photo-pc") {
             val t0 = System.currentTimeMillis()
@@ -343,7 +378,8 @@ object Contact {
                     else -> null
                 }
             }
-            val phone = phone0.ifBlank { obj?.optString("mobile")?.filter(Char::isDigit).orEmpty() }
+            // 카호스 고객 번호가 있으면 그것으로 (화면에서 읽은 번호보다 정확)
+            val phone = obj?.optString("mobile")?.filter(Char::isDigit)?.takeIf { it.isNotEmpty() } ?: phone0
             inbox.offer(JSONObject().put("action", "photo").put("plate", plate).put("phone", phone)
                 .put("info", obj?.toString() ?: "").put("at", System.currentTimeMillis()))
             Status.post("${Plates.pretty(plate)} 정비 사진 문자를 휴대폰으로 넘겼습니다.", false)
