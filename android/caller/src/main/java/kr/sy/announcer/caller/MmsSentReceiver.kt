@@ -13,6 +13,15 @@ class MmsSentReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        /** 문자 시스템에 넘겼다는 중간 소식 (어디서 멈췄는지 알 수 있게) */
+        fun accepted(ctx: Context, part: Int, total: Int) {
+            ctx.sendBroadcast(
+                Intent("kr.sy.announcer.MMS_RESULT").setPackage("kr.sy.announcer")
+                    .putExtra("accepted", true).putExtra("part", part).putExtra("total", total),
+                "kr.sy.announcer.permission.CALL"
+            )
+        }
+
         fun report(ctx: Context, ok: Boolean, part: Int, total: Int, code: Int) {
             ctx.sendBroadcast(
                 Intent("kr.sy.announcer.MMS_RESULT").setPackage("kr.sy.announcer")

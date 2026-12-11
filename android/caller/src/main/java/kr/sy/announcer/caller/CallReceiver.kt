@@ -69,6 +69,7 @@ class CallReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             val sm = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
             sm.sendMultimediaMessage(context, uri, null, null, sent)
+            MmsSentReceiver.accepted(context, part, total)
         } catch (e: Exception) {
             MmsSentReceiver.report(context, false, part, total, -2)
         }

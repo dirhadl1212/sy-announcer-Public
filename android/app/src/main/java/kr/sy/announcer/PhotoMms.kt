@@ -156,7 +156,10 @@ object PhotoMms {
             }
             if (lastFallback === fb && !finished) {
                 finished = true
-                Status.post("사진 문자 자동 발송이 안 됐습니다. 알림을 눌러 보내기만 하세요.", false)
+                // 어디서 멈췄는지 같이 알려 줌
+                val why = if (fb.accepted.none { it }) "도우미가 요청을 받지 못함 — 도우미를 업데이트하고 한 번 열어 주세요"
+                    else "통신사 응답 없음 — 휴대폰 '모바일 데이터'가 켜져 있는지 확인하세요 (사진 문자는 모바일 데이터로 나감)"
+                Status.post("사진 문자 자동 발송이 안 됐습니다: $why. 알림을 눌러 보내기만 하세요.", false)
                 openComposer(ctx, fb)
             }
         }
@@ -166,10 +169,19 @@ object PhotoMms {
 
     private class Fallback(
         val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long,
-        val groupParts: List<List<MmsPdu.Part>>, val attempt: IntArray, val sent: BooleanArray
+        val groupParts: List<List<MmsPdu.Part>>, val attempt: IntArray, val sent: BooleanArray,
+        val accepted: BooleanArray = BooleanArray(groupParts.size)
     )
     @Volatile private var lastFallback: Fallback? = null
     @Volatile private var finished = false
+
+    /** 도우미가 휴대폰 문자 시스템에 넘겼음 (아직 통신사 결과는 아님) */
+    fun onAccepted(part: Int) {
+        val fb = lastFallback ?: return
+        val gi = (part - 1).coerceIn(0, fb.groupParts.size - 1)
+        fb.accepted[gi] = true
+        Status.post("${Plates.pretty(fb.plate)} 사진 문자를 휴대폰 문자 시스템에 넘겼습니다. 통신사 응답 기다리는 중…", true)
+    }
 
     fun onResult(ctx: Context, ok: Boolean, part: Int, total: Int, code: Int) {
         val fb = lastFallback ?: return
