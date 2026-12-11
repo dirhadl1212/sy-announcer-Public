@@ -27,6 +27,23 @@ import kotlin.math.max
  *  4. 자동 발송이 안 되면 사진이 붙은 문자 화면을 알림으로 띄움 (보내기만 누르면 됨)
  */
 object PhotoMms {
+    @Volatile private var appCtx: Context? = null
+
+    /** 진행 상황: 휴대폰 화면 + 태블릿·PC 창에도 보냄 (누른 쪽에서 보이게). 끝난 소식은 휴대폰 알림으로도 */
+    private fun say(msg: String, busy: Boolean) {
+        Status.post(msg, busy)
+        val ctx = appCtx ?: return
+        Contact.relayStatus(ctx, msg)
+        if (!busy && (msg.contains("보냄") || msg.contains("안 됐") || msg.contains("없") || msg.contains("못"))) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH, "정비 사진 문자", NotificationManager.IMPORTANCE_HIGH))
+            nm.notify(10, Notification.Builder(ctx, CH)
+                .setSmallIcon(android.R.drawable.ic_menu_gallery)
+                .setContentTitle("정비 사진 문자").setContentText(msg)
+                .setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
+        }
+    }
+
     private const val CH = "photo"
     private const val HELPER_MMS = "kr.sy.announcer.caller.MMS"
     @Volatile private var busy = false
@@ -36,17 +53,19 @@ object PhotoMms {
 
     /** info: PC 카호스 화면에서 받은 사진 목록 {"mobile","photos":[{url,type}]} (없으면 휴대폰 카호스 로그인으로) */
     fun send(ctx: Context, plate: String, screenPhone: String?, info: String = "") {
-        if (busy) { Status.post("사진 문자를 보내는 중입니다. 잠시만 기다려 주세요.", false); return }
+        appCtx = ctx.applicationContext
+        if (busy) { say("사진 문자를 보내는 중입니다. 잠시만 기다려 주세요.", false); return }
         if (!Contact.helperInstalled(ctx) || Contact.helperOutdated(ctx)) {
-            Status.post("사진 문자를 보내려면 '성열카 매니저 도우미'를 설치(업데이트)하세요.", false); return
+            say("사진 문자를 보내려면 '성열카 매니저 도우미'를 설치(업데이트)하세요.", false); return
         }
         busy = true
         val app = ctx.applicationContext
-        Status.post("${Plates.pretty(plate)} 카호스에서 정비 사진 찾는 중…", true)
+        appCtx = app
+        say("${Plates.pretty(plate)} 카호스에서 정비 사진 찾는 중…", true)
         thread(name = "photo-mms") {
             try { run(app, plate, screenPhone, info) }
-            catch (e: Carhos.LoginError) { Status.post(e.message ?: "카호스 로그인 오류", false) }
-            catch (e: Exception) { Status.post("사진 문자를 보내지 못했습니다: ${e.message}", false) }
+            catch (e: Carhos.LoginError) { say(e.message ?: "카호스 로그인 오류", false) }
+            catch (e: Exception) { say("사진 문자를 보내지 못했습니다: ${e.message}", false) }
             finally { busy = false }
         }
     }
@@ -62,19 +81,19 @@ object PhotoMms {
         // 태블릿이 PC에서 목록을 못 받아 온 이유가 있으면 그대로 보여 줌
         try {
             val err = org.json.JSONObject(info).optString("error")
-            if (err.isNotBlank() && !Carhos.loggedIn(ctx)) return Status.post("${Plates.pretty(plate)} 사진 목록 없음: $err", false)
+            if (err.isNotBlank() && !Carhos.loggedIn(ctx)) return say("${Plates.pretty(plate)} 사진 목록 없음: $err", false)
         } catch (_: Exception) {}
         val order = (if (info.isNotBlank()) fromInfo(plate, info) else null)
             ?: (if (Carhos.loggedIn(ctx)) Carhos.findOrder(ctx, plate) else null)
-            ?: return Status.post(
+            ?: return say(
                 if (Carhos.loggedIn(ctx)) "카호스 최근 정비 목록에서 ${Plates.pretty(plate)} 을(를) 찾지 못했습니다."
                 else "${Plates.pretty(plate)} 사진 목록이 없습니다. PC 크롬 카호스에서 이 차량(또는 정비 목록)을 한 번 열어 주세요.", false)
         val phone = order.mobile ?: screenPhone?.takeIf { Phones.isPhone(it) }
-            ?: return Status.post("${Plates.pretty(plate)} 고객 휴대폰 번호가 카호스에 없습니다.", false)
+            ?: return say("${Plates.pretty(plate)} 고객 휴대폰 번호가 카호스에 없습니다.", false)
         if (order.photos.isEmpty())
-            return Status.post("${Plates.pretty(plate)} 에 보낼 정비 사진이 없습니다. (차번호·계기판 사진은 보내지 않음)", false)
+            return say("${Plates.pretty(plate)} 에 보낼 정비 사진이 없습니다. (차번호·계기판 사진은 보내지 않음)", false)
 
-        Status.post("${Plates.pretty(plate)} 정비 사진 ${order.photos.size}장 준비 중…", true)
+        say("${Plates.pretty(plate)} 정비 사진 ${order.photos.size}장 준비 중…", true)
         val limit = maxMessageSize(ctx)
         val perPhoto = minOf(300_000, limit - 30_000)
         val dir = mmsDir(ctx)
@@ -84,7 +103,7 @@ object PhotoMms {
             val raw = download(p.url) ?: continue
             jpgs.add(shrink(raw, perPhoto) ?: continue)
         }
-        if (jpgs.isEmpty()) return Status.post("정비 사진을 받지 못했습니다. 인터넷 연결을 확인하세요.", false)
+        if (jpgs.isEmpty()) return say("정비 사진을 받지 못했습니다. 인터넷 연결을 확인하세요.", false)
 
         // 문자 한 통에 들어가는 만큼씩 나눠 보냄 (첫 통에만 문구)
         val text = Prefs(ctx).photoTemplate.replace("{차번호}", Plates.pretty(order.plate.ifBlank { plate })).trim()
@@ -114,7 +133,7 @@ object PhotoMms {
             IntArray(groupParts.size), BooleanArray(groupParts.size))
         lastFallback = fb
         finished = false
-        Status.post("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
+        say("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
         // 1차: 휴대폰 기본 문자 앱과 같은 형식(사진+배치 정보)으로
         for (gi in groupParts.indices) sendGroup(ctx, fb, gi)
         watch(ctx, fb)
@@ -151,7 +170,7 @@ object PhotoMms {
             var resent = false
             for (gi in fb.groupParts.indices) if (!fb.sent[gi] && fb.attempt[gi] < 2) { sendGroup(ctx, fb, gi); resent = true }
             if (resent) {
-                Status.post("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중…", false)
+                say("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중…", false)
                 Thread.sleep(40_000)
             }
             if (lastFallback === fb && !finished) {
@@ -159,7 +178,7 @@ object PhotoMms {
                 // 어디서 멈췄는지 같이 알려 줌
                 val why = if (fb.accepted.none { it }) "도우미가 요청을 받지 못함 — 도우미를 업데이트하고 한 번 열어 주세요"
                     else "통신사 응답 없음 — 휴대폰 '모바일 데이터'가 켜져 있는지 확인하세요 (사진 문자는 모바일 데이터로 나감)"
-                Status.post("사진 문자 자동 발송이 안 됐습니다: $why. 알림을 눌러 보내기만 하세요.", false)
+                say("사진 문자 자동 발송이 안 됐습니다: $why. 알림을 눌러 보내기만 하세요.", false)
                 openComposer(ctx, fb)
             }
         }
@@ -180,7 +199,7 @@ object PhotoMms {
         val fb = lastFallback ?: return
         val gi = (part - 1).coerceIn(0, fb.groupParts.size - 1)
         fb.accepted[gi] = true
-        Status.post("${Plates.pretty(fb.plate)} 사진 문자를 휴대폰 문자 시스템에 넘겼습니다. 통신사 응답 기다리는 중…", true)
+        say("${Plates.pretty(fb.plate)} 사진 문자를 휴대폰 문자 시스템에 넘겼습니다. 통신사 응답 기다리는 중…", true)
     }
 
     fun onResult(ctx: Context, ok: Boolean, part: Int, total: Int, code: Int) {
@@ -192,18 +211,18 @@ object PhotoMms {
             if (fb.sent.all { it }) {
                 finished = true
                 val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-                Status.post("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, 사진 ${fb.images.size}장)", false)
+                say("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, 사진 ${fb.images.size}장)", false)
             }
             return
         }
         // 실패: 다른 형식으로 한 번 더 자동으로
         if (fb.attempt[gi] < 2) {
-            Status.post("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중… (오류 $code)", false)
+            say("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중… (오류 $code)", false)
             thread { sendGroup(ctx, fb, gi) }
             return
         }
         finished = true
-        Status.post("사진 문자 자동 발송이 안 됐습니다 (오류 $code). 알림을 눌러 보내기만 하세요.", false)
+        say("사진 문자 자동 발송이 안 됐습니다 (오류 $code). 알림을 눌러 보내기만 하세요.", false)
         openComposer(ctx, fb)
     }
 

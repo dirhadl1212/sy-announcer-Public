@@ -784,6 +784,8 @@
       try {
         if (!String(settings.tabletHost || '').trim()) { await sleep(10000); continue; }
         const r = await chrome.runtime.sendMessage({ type: 'pcpoll', host: settings.tabletHost, code: settings.tabletCode });
+        // 휴대폰에서 온 진행 소식 (사진 문자 등) → 창에 표시
+        for (const j of (r && r.jobs) || []) if (j.action === 'status' && j.msg && hostEl) setLog(j.msg, /안 됐|없|못/.test(j.msg));
         if (!r || r.skip) await sleep(20000);
         else if (!r.jobs || !r.jobs.length) await sleep(300);
       } catch (e) {

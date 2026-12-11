@@ -229,6 +229,20 @@ object Contact {
         }
     }
 
+    /** 휴대폰의 진행 상황을 태블릿으로 (태블릿은 자기 창 + PC 창에 표시) */
+    fun relayStatus(ctx: Context, msg: String) {
+        val p = Prefs(ctx)
+        if (p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) {
+            post(p.forwardHost, "/status", JSONObject().put("code", p.forwardCode).put("msg", msg.take(300))) {}
+        } else showStatusEverywhere(msg)
+    }
+
+    /** 태블릿: 받은 소식을 태블릿 창과 PC 창에 */
+    fun showStatusEverywhere(msg: String) {
+        Status.post(msg, false)
+        if (pcOnline()) pcInbox.offer(JSONObject().put("action", "status").put("msg", msg).put("at", System.currentTimeMillis()))
+    }
+
     /** 정비 사진 문자: 휴대폰이면 바로, 태블릿·PC 쪽이면 휴대폰으로 넘김 */
     fun photo(ctx: Context, plate: String, phone: String) {
         // 휴대폰에 카호스 로그인이 있으면 바로, 없으면 태블릿(PC 카호스 화면에서 받은 사진 목록 보관)을 거쳐서

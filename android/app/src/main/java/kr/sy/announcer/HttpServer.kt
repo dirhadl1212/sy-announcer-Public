@@ -97,6 +97,12 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         prefs.phoneSeen = System.currentTimeMillis()
                         respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takeInbox()))
                     }
+                    "/status" -> {
+                        // 휴대폰이 사진 문자 진행 상황을 알려 줌 → 태블릿·PC 창에 표시
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        Contact.showStatusEverywhere(param("msg").take(300))
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
                     "/saved" -> {
                         // 휴대폰이 연락처 저장 결과를 알려 줌
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
