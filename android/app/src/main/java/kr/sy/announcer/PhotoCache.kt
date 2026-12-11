@@ -52,8 +52,15 @@ object PhotoCache {
         for (i in 0 until arr.length()) {
             val p = arr.optJSONObject(i) ?: continue
             val url = p.optString("url")
-            if (url.startsWith("https://") && p.optString("type") !in NEVER) out.put(JSONObject().put("url", url).put("type", p.optString("type")))
+            if (photoUrlOk(url) && p.optString("type") !in NEVER) out.put(JSONObject().put("url", url).put("type", p.optString("type")))
         }
         return out
     }
+
+    /** 카호스 사진 서버 주소만 허용 (다른 곳 사진은 절대 안 보냄) */
+    fun photoUrlOk(url: String): Boolean = try {
+        val u = java.net.URL(url)
+        u.protocol == "https" && (u.host == "hitchicar.com" || u.host.endsWith(".hitchicar.com") ||
+            u.host == "carhos.com" || u.host.endsWith(".carhos.com"))
+    } catch (_: Exception) { false }
 }

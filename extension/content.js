@@ -306,7 +306,7 @@
       <div data-tabletcfg style="display:grid;gap:8px">
         <div class="row">
           <label style="flex:2">태블릿 주소<input data-k="tabletHost" placeholder="예: 192.168.0.23"></label>
-          <label style="flex:1">연결 코드<input data-k="tabletCode" inputmode="numeric" maxlength="4" placeholder="4자리"></label>
+          <label style="flex:1">연결 코드<input data-k="tabletCode" type="password" autocomplete="off" inputmode="numeric" maxlength="4" placeholder="4자리"></label>
         </div>
         <button class="sbtn" data-act="ping">연결 확인</button>
         <div class="hint">태블릿 안내방송 앱 첫 화면의 'PC에서 방송하기'에 나온 값을 넣으세요. 문구, 차임, 목소리는 태블릿 앱 설정을 따릅니다.</div>

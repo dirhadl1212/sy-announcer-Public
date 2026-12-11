@@ -258,7 +258,7 @@ object PhotoMms {
         v.coerceIn(280_000, 1_200_000)
     } catch (_: Exception) { 1_000_000 }
 
-    private fun download(url: String): ByteArray? = try {
+    private fun download(url: String): ByteArray? = if (!PhotoCache.photoUrlOk(url)) null else try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 30_000
         val b = c.inputStream.use { it.readBytes() }

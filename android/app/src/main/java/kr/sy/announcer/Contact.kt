@@ -237,6 +237,12 @@ object Contact {
         } else showStatusEverywhere(msg)
     }
 
+    /** 보안 알림을 휴대폰에도 (태블릿이 공격받았을 때) */
+    fun securityAlert(ctx: Context, msg: String) {
+        if (!Prefs(ctx).forward && phoneOnline())
+            inbox.offer(JSONObject().put("action", "alert").put("phone", "").put("info", msg).put("at", System.currentTimeMillis()))
+    }
+
     /** 태블릿이 진행 상황을 태블릿 창 + PC 창 + 휴대폰 화면에 (휴대폰에서 눌렀을 때도 보이게) */
     private fun hubSay(msg: String, busy: Boolean) {
         Status.post(msg, busy)
@@ -330,6 +336,7 @@ object Contact {
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
             "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
             "status" -> Status.post(info, false)
+            "alert" -> Guard.notifyHere(ctx, info)
         }
     }
 

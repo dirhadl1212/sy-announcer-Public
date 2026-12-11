@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
     private lateinit var ipView: TextView
+    private var showCode = false
     private lateinit var voiceView: TextView
     private lateinit var appView: TextView
     private lateinit var logView: TextView
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AccessKeeper.trySelfEnable(this)
+        Guard.reset() // 사장님이 앱을 직접 열면 차단 풀림 (내 기기가 실수로 막혔을 때)
         refresh()
     }
 
@@ -121,7 +123,9 @@ class MainActivity : Activity() {
         fwdBox.addView(label("태블릿 주소"))
         fwdBox.addView(field(prefs.forwardHost, "예: 192.168.0.23") { prefs.forwardHost = it })
         fwdBox.addView(label("연결 코드"))
-        fwdBox.addView(field(prefs.forwardCode, "4자리") { prefs.forwardCode = it })
+        fwdBox.addView(field(prefs.forwardCode, "4자리") { prefs.forwardCode = it }.apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        })
         val pingResult = small("")
         fwdBox.addView(action("연결 확인") { pingResult.text = "확인 중…"; Remote.ping(this) { pingResult.text = it } }, lp(top = 8f, h = 44f))
         fwdBox.addView(pingResult)
@@ -142,6 +146,10 @@ class MainActivity : Activity() {
             textSize = 22f; setTextColor(INK); setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(8f).toFloat(); setStroke(dp(1f), Color.parseColor("#C3C9C2")) }
             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        }
+        ipView.setOnClickListener {
+            showCode = !showCode; refresh()
+            if (showCode) ipView.postDelayed({ showCode = false; refresh() }, 10_000)
         }
         col.addView(ipView, lp(top = 8f))
         col = mainCol
@@ -355,8 +363,9 @@ class MainActivity : Activity() {
         val ip = AnnounceService.localIp()
         // 휴대폰에서 '태블릿으로 보내기'를 쓰면 이 칸은 필요 없음 (헷갈리지 않게 숨김)
         ipBox.visibility = if (prefs.forward) View.GONE else View.VISIBLE
-        ipView.text = if (ip != null) "이 기기 주소  $ip\n연결 코드     ${prefs.code}"
-        else "와이파이에 연결되어 있지 않습니다\n연결 코드    ${prefs.code}"
+        val shown = if (showCode) prefs.code else "●●●●  (눌러서 보기)"
+        ipView.text = if (ip != null) "이 기기 주소  $ip\n연결 코드     $shown"
+        else "와이파이에 연결되어 있지 않습니다\n연결 코드    $shown"
 
         if (!Status.speaking) Announcer.get(this).reloadEngine()
         voiceView.postDelayed({

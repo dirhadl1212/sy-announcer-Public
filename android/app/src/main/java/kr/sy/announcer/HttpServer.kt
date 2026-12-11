@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
  *  POST /stop      {"code":"1234"}
  */
 class HttpServer(private val ctx: Context, private val port: Int) {
+    private val curOrigin = ThreadLocal<String>()
     private var server: ServerSocket? = null
     private val pool = Executors.newFixedThreadPool(10)
     @Volatile private var running = false
@@ -59,12 +60,28 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                 val method = parts[0]
                 val target = parts[1]
                 var len = 0
+                var origin = ""
+                var host = ""
                 for (l in lines.drop(1)) {
                     val i = l.indexOf(':')
-                    if (i > 0 && l.substring(0, i).trim().equals("content-length", true)) {
-                        len = l.substring(i + 1).trim().toIntOrNull() ?: 0
+                    if (i <= 0) continue
+                    val k = l.substring(0, i).trim()
+                    val v = l.substring(i + 1).trim()
+                    when {
+                        k.equals("content-length", true) -> len = v.toIntOrNull() ?: 0
+                        k.equals("origin", true) -> origin = v
+                        k.equals("host", true) -> host = v
                     }
                 }
+                curOrigin.set(origin)
+                val ip = sock.inetAddress.hostAddress ?: ""
+                // 보안 1: 웹사이트(나쁜 사이트 포함)에서 오는 요청은 전부 거절 — 우리 PC 확장 프로그램과 앱만 허용
+                if (origin.isNotEmpty() && origin != "null" && !origin.startsWith("chrome-extension://"))
+                    return respond(sock, 403, JSONObject().put("ok", false).put("error", "origin"))
+                // 보안 2: 주소 대신 인터넷 도메인 이름으로 들어온 요청 거절 (웹사이트가 이름을 바꿔치기하는 공격 차단)
+                if (!Guard.hostOk(host)) return respond(sock, 403, JSONObject().put("ok", false).put("error", "host"))
+                // 보안 3: 연결 코드를 여러 번 틀린 기기는 1시간 차단
+                if (Guard.blocked(ip)) return respond(sock, 403, JSONObject().put("ok", false).put("error", "blocked"))
                 val body = if (len in 1..4_000_000) readN(input, len) else ""
                 val path = target.substringBefore('?')
                 val query = parseQuery(target.substringAfter('?', ""))
@@ -75,6 +92,10 @@ class HttpServer(private val ctx: Context, private val port: Int) {
 
                 val prefs = Prefs(ctx)
                 val codeOk = param("code") == prefs.code
+                // 4자리를 다 넣었는데 틀림 (빈 코드·입력 중인 코드는 세지 않음)
+                if (!codeOk && param("code").length >= 4) {
+                    if (Guard.fail(ctx, ip)) return respond(sock, 403, JSONObject().put("ok", false).put("error", "blocked"))
+                } else if (codeOk) Guard.ok(ip)
 
                 when (path) {
                     "/ping" -> respond(sock, 200, JSONObject()
@@ -213,7 +234,8 @@ class HttpServer(private val ctx: Context, private val port: Int) {
             append("HTTP/1.1 $code $reason\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ${body.size}\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
+            val o = curOrigin.get().orEmpty()
+            if (o.startsWith("chrome-extension://")) append("Access-Control-Allow-Origin: $o\r\n")
             append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
             append("Access-Control-Allow-Headers: Content-Type\r\n")
             append("Access-Control-Allow-Private-Network: true\r\n")
