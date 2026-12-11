@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private val BAD = Color.parseColor("#B3261E")
 
     private lateinit var accRow: TextView
+    private lateinit var ovRow: TextView
+    private lateinit var ovBtn: Button
     private lateinit var accBtn: Button
     private lateinit var notiRow: TextView
     private lateinit var notiBtn: Button
@@ -101,6 +103,8 @@ class MainActivity : Activity() {
         section("준비 상태")
         accRow = statusRow(); accBtn = action("켜기") { openAccessibility() }
         row(accRow, accBtn)
+        ovRow = statusRow(); ovBtn = action("허용") { startActivity(AccessKeeper.overlayIntent(this)) }
+        row(ovRow, ovBtn)
         notiRow = statusRow(); notiBtn = action("허용") { askNotification() }
         row(notiRow, notiBtn)
         batRow = statusRow(); batBtn = action("설정") { askBattery() }
@@ -316,10 +320,12 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         if (!::accRow.isInitialized) return
+        val readerIn = AccessKeeper.readerInstalled(this)
         val accOn = isAccessibilityOn()
-        mark(accRow, accOn,
-            if (AccessKeeper.canSelfEnable(this)) "차번호 인식 켜짐 (업데이트해도 자동으로 다시 켜짐)" else "차번호 인식 켜짐",
-            "차번호 인식 꺼짐 (플로팅 창이 안 뜸)", accBtn)
+        mark(accRow, accOn, "차번호 인식 켜짐 (업데이트해도 유지)",
+            if (!readerIn) "'성열카 차번호 인식' 앱 없음 (설치 필요)" else "차번호 인식 꺼짐 ('성열카 차번호 인식' 켜기)", accBtn)
+        accBtn.text = if (!readerIn) "설치" else "켜기"
+        mark(ovRow, Settings.canDrawOverlays(this), "플로팅 창 허용됨", "'다른 앱 위에 표시' 허용 필요 (플로팅 창)", ovBtn)
 
         val notiOk = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -369,15 +375,18 @@ class MainActivity : Activity() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (_: Exception) { pkg }
 
-    private fun isAccessibilityOn(): Boolean {
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-        return enabled.split(':').any { it.startsWith("$packageName/") }
-    }
+    private fun isAccessibilityOn(): Boolean = AccessKeeper.isOn(this)
 
     private fun openAccessibility() {
+        if (!AccessKeeper.readerInstalled(this)) {
+            // 차번호 인식 앱 받기 (설치 화면에서 '설치'만 누르면 됨)
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AccessKeeper.READER_URL)))
+            android.widget.Toast.makeText(this, "받은 파일을 열어 설치한 뒤, 접근성에서 '성열카 차번호 인식'을 켜 주세요", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         if (AccessKeeper.trySelfEnable(this)) { refresh(); return }
         try { startActivity(AccessKeeper.settingsIntent(this)) } catch (_: Exception) {
-            android.widget.Toast.makeText(this, "설정 → 접근성 → 설치된 앱 → 안내방송 을 켜 주세요", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, "설정 → 접근성 → 설치된 앱 → 성열카 차번호 인식 을 켜 주세요", android.widget.Toast.LENGTH_LONG).show()
         }
     }
 

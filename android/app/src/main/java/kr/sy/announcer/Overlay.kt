@@ -31,7 +31,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
@@ -191,6 +191,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     fun show() {
         if (!attached) {
+            // '다른 앱 위에 표시' 허용이 있어야 띄울 수 있음
+            if (!android.provider.Settings.canDrawOverlays(svc)) { AccessKeeper.ensureOverlay(svc); return }
             try { wm.addView(root, params); attached = true } catch (_: Exception) { return }
         }
         if (!visible) { root.visibility = View.VISIBLE; visible = true }

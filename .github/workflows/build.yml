@@ -25,7 +25,7 @@ jobs:
           TREE=$(git rev-parse HEAD:android)
           echo "$TREE" > android-tree.txt
           PREV=$(gh release download --pattern android-tree.txt --output - 2>/dev/null || true)
-          if [ -n "$PREV" ] && [ "$PREV" = "$TREE" ] && gh release download --pattern sy-announcer.apk --pattern sy-caller.apk --pattern android-code.txt; then
+          if [ -n "$PREV" ] && [ "$PREV" = "$TREE" ] && gh release download --pattern sy-announcer.apk --pattern sy-caller.apk --pattern sy-reader.apk --pattern android-code.txt; then
             echo "ANDROID_SAME=1" >> $GITHUB_ENV
           else
             echo "$VERSION_CODE" > android-code.txt
@@ -43,6 +43,7 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../sy-announcer.apk
           cp caller/build/outputs/apk/release/caller-release.apk ../sy-caller.apk
+          cp reader/build/outputs/apk/release/reader-release.apk ../sy-reader.apk
       - name: PC 확장
         run: |
           mkdir -p dist/sy-announcer-pc
@@ -55,5 +56,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES="$(git log -1 --pretty=%B)"
-          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk android-code.txt android-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
+          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk sy-reader.apk android-code.txt android-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
             --title "성열카 매니저 ${VERSION_NAME}" --notes "$NOTES" --latest

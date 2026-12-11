@@ -1,16 +1,16 @@
 package kr.sy.announcer
 
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * 카호스 앱 화면에서 차번호를 읽고 플로팅 창을 띄우는 서비스.
- * (안드로이드 "접근성" 권한으로 동작)
+ * 카호스 앱 화면에서 차번호를 찾고 플로팅 창을 띄움.
+ * 화면 글자는 따로 설치한 '성열카 차번호 인식' 앱(접근성)이 넘겨 줌 → ScreenProvider → onScreen().
+ * (접근성을 이 앱에서 떼어 낸 이유: 이 앱을 업데이트해도 차번호 인식이 꺼지지 않게)
  */
-class PlateService : AccessibilityService() {
+class PlateService private constructor(base: Context) : ContextWrapper(base) {
 
     data class Detect(val plate: String?, val candidates: List<String>, val source: String)
 
@@ -20,12 +20,19 @@ class PlateService : AccessibilityService() {
     companion object {
         @Volatile var connected = false
         private val IGNORE = setOf("com.android.systemui", "com.samsung.android.honeyboard", "com.google.android.inputmethod.latin")
+        const val READER_PKG = "kr.sy.announcer.reader"
+        @Volatile private var inst: PlateService? = null
+        fun get(ctx: Context): PlateService =
+            inst ?: synchronized(this) {
+                // 화면 글자는 다른 스레드에서 들어오므로 플로팅 창은 화면 스레드에서 만듦
+                inst ?: PlateService(ctx.applicationContext).also { ps -> ps.handler.post { ps.start() }; inst = ps }
+            }
+        fun peek(): PlateService? = inst
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private var overlay: Overlay? = null
-    private var pending = false
 
     private var auto = Detect(null, emptyList(), "none")
     private var heldPlate: String? = null
@@ -77,33 +84,24 @@ class PlateService : AccessibilityService() {
             return found ?: phoneFor[p] ?: Contact.foundFor(p)?.phone
         }
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        connected = true
+    private fun start() {
         prefs = Prefs(this)
         overlay = Overlay(this, prefs)
         AnnounceService.start(this)
         Contact.onFoundListener = { handler.post { render() } }
+    }
+
+    /** 차번호 인식 앱이 켜짐/꺼짐을 알려 옴 */
+    fun onReader(on: Boolean) = handler.post {
+        connected = on
+        if (on) AccessKeeper.cancel(this) else overlay?.hide()
+    }
+
+    /** 차번호 인식 앱이 넘겨 준 지금 화면 (글자들, 각 글자가 '선택된 칸' 안인지) */
+    fun onScreen(pkg: String, texts: List<String>, sel: BooleanArray) = handler.post {
+        connected = true
         AccessKeeper.cancel(this)
-        scan()
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
-        if (pkg == packageName) return
-        if (pending) return
-        pending = true
-        handler.postDelayed({ pending = false; scan() }, 300)
-    }
-
-    override fun onInterrupt() {}
-
-    override fun onDestroy() {
-        connected = false
-        Contact.onFoundListener = null
-        overlay?.remove()
-        overlay = null
-        super.onDestroy()
+        scan(pkg, texts, sel)
     }
 
     fun chooseManual(p: String) {
@@ -116,10 +114,8 @@ class PlateService : AccessibilityService() {
         render()
     }
 
-    private fun scan() {
+    private fun scan(pkg: String, texts: List<String>, selFlags: BooleanArray) {
         val ov = overlay ?: return
-        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
-        val pkg = root.packageName?.toString() ?: return
         if (pkg in IGNORE) return
         if (pkg == packageName) { ov.hide(); return }
 
@@ -127,7 +123,7 @@ class PlateService : AccessibilityService() {
         val sel = LinkedHashSet<String>()
         val seq = ArrayList<Tok>()
         val text = StringBuilder()
-        walk(root, false, all, sel, seq, intArrayOf(0), 0, text)
+        texts.forEachIndexed { i, t -> take(t, selFlags.getOrElse(i) { false }, all, sel, seq, text) }
         if (seq.isNotEmpty()) { toks = seq; screen = text.toString().replace(Regex("\\s+"), " ") }
 
         if (all.isNotEmpty() && prefs.targetPkg != pkg) {
@@ -157,29 +153,18 @@ class PlateService : AccessibilityService() {
         render()
     }
 
-    private fun walk(
-        n: AccessibilityNodeInfo, inSel: Boolean,
-        all: MutableSet<String>, sel: MutableSet<String>, seq: MutableList<Tok>, count: IntArray, depth: Int,
-        text: StringBuilder
+    private fun take(
+        t: String, s: Boolean,
+        all: MutableSet<String>, sel: MutableSet<String>, seq: MutableList<Tok>, text: StringBuilder
     ) {
-        if (count[0]++ > 4000 || depth > 80) return
-        if (!n.isVisibleToUser) return
-        val s = inSel || n.isSelected || n.isChecked
-        val texts = listOfNotNull(n.text, n.contentDescription)
-        for (t in texts) {
-            if (text.length < 200_000) text.append(t).append('\n')
-            val ps = Plates.find(t)
-            all.addAll(ps)
-            if (s) sel.addAll(ps)
-            // 차번호와 전화번호를 글 안에 나온 순서대로 기록
-            val marks = Plates.findAt(t).map { it.first to Tok(true, it.second, s) } +
-                Phones.findAt(t).map { it.first to Tok(false, it.second, s) }
-            seq.addAll(marks.sortedBy { it.first }.map { it.second })
-        }
-        for (i in 0 until n.childCount) {
-            val c = try { n.getChild(i) } catch (_: Exception) { null } ?: continue
-            walk(c, s, all, sel, seq, count, depth + 1, text)
-        }
+        if (text.length < 200_000) text.append(t).append('\n')
+        val ps = Plates.find(t)
+        all.addAll(ps)
+        if (s) sel.addAll(ps)
+        // 차번호와 전화번호를 글 안에 나온 순서대로 기록
+        val marks = Plates.findAt(t).map { it.first to Tok(true, it.second, s) } +
+            Phones.findAt(t).map { it.first to Tok(false, it.second, s) }
+        seq.addAll(marks.sortedBy { it.first }.map { it.second })
     }
 
     private fun render() {

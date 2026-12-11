@@ -105,6 +105,12 @@ object Updater {
                 val f = download(ctx, r.callerUrl, "sy-caller-${r.code}.apk", null)
                 if (f != null) { install(ctx, f, Contact.HELPER_PKG); Thread.sleep(20_000) }
             }
+            // 차번호 인식 앱은 정말 바뀌었을 때만 (평소엔 안 건드려야 접근성이 안 꺼짐)
+            val reader = AccessKeeper.readerCode(ctx)
+            if (reader != null && reader < AccessKeeper.READER_VERSION) {
+                val f = download(ctx, AccessKeeper.READER_URL, "sy-reader-${AccessKeeper.READER_VERSION}.apk", null)
+                if (f != null) { install(ctx, f, AccessKeeper.READER_PKG); Thread.sleep(20_000) }
+            }
             if (r.code > me) {
                 if (!ctx.packageManager.canRequestPackageInstalls()) { notifyManual(ctx, r); return }
                 val f = download(ctx, r.apkUrl, "sy-announcer-${r.code}.apk", null) ?: return
@@ -218,7 +224,11 @@ object Updater {
         val view = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val who = if (pkg == Contact.HELPER_PKG) "전화·문자 도우미" else "안내방송 앱"
+        val who = when (pkg) {
+            Contact.HELPER_PKG -> "성열카 매니저 도우미"
+            AccessKeeper.READER_PKG -> "성열카 차번호 인식"
+            else -> "성열카 매니저"
+        }
         if (ctx is Activity) { main.post { try { ctx.startActivity(view) } catch (_: Exception) {} }; return }
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT))

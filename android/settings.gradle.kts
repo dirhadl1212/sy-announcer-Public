@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "sy-announcer"
-include(":app", ":caller")
+include(":app", ":caller", ":reader")

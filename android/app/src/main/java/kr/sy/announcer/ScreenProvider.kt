@@ -1,0 +1,38 @@
+package kr.sy.announcer
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.net.Uri
+import android.os.Bundle
+
+/**
+ * '성열카 차번호 인식' 앱이 화면 글자를 넘겨 주는 입구.
+ * 같은 서명(같은 사람이 만든 앱)만 부를 수 있음.
+ */
+class ScreenProvider : ContentProvider() {
+    override fun onCreate() = true
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val ctx = context ?: return null
+        if (ctx.checkCallingPermission("kr.sy.announcer.permission.CALL") != PackageManager.PERMISSION_GRANTED) return null
+        val ps = PlateService.get(ctx)
+        when (method) {
+            "hello" -> ps.onReader(true)
+            "bye" -> ps.onReader(false)
+            "screen" -> {
+                val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
+                val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)
+                ps.onScreen(arg.orEmpty(), texts, sel)
+            }
+        }
+        return Bundle()
+    }
+
+    override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+    override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+}

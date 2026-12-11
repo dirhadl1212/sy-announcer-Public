@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">성열카 차번호 인식</string>
+    <string name="acc_label">성열카 차번호 인식</string>
+    <string name="acc_desc">카호스 앱 화면의 글자(차번호·전화번호)를 읽어 성열카 매니저에 넘겨 줍니다. 화면 내용은 이 휴대폰 안의 성열카 매니저에만 전달되고 저장하거나 밖으로 보내지 않습니다.</string>
+</resources>
