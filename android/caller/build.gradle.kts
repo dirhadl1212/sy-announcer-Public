@@ -12,8 +12,10 @@ android {
         applicationId = "kr.sy.announcer.caller"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE") ?: "10200").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.2.0"
+        // ※ 도우미는 전화·문자·연락처 권한이 있어 업데이트할 때마다 보안 검사에 걸리기 쉬움.
+        //    그래서 도우미 코드를 실제로 바꿨을 때만 아래 번호를 올림 (본 앱 Contact.HELPER_VERSION도 같이).
+        versionCode = 30001
+        versionName = "3.1"
     }
 
     signingConfigs {

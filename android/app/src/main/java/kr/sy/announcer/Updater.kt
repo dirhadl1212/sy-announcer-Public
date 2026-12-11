@@ -101,7 +101,7 @@ object Updater {
             val me = currentCode(ctx)
             val helper = helperCode(ctx)
             // 도우미 먼저 (내 앱을 설치하면 이 앱이 바로 꺼지므로)
-            if (helper != null && helper < maxOf(r.code, me) && r.callerUrl != null) {
+            if (helper != null && helper < Contact.HELPER_VERSION && r.callerUrl != null) {
                 val f = download(ctx, r.callerUrl, "sy-caller-${r.code}.apk", null)
                 if (f != null) { install(ctx, f, Contact.HELPER_PKG); Thread.sleep(20_000) }
             }
@@ -139,7 +139,7 @@ object Updater {
     fun check(a: Activity, silent: Boolean) {
         io.execute {
             val r = try { latest() } catch (_: Exception) { null }
-            val helperOld = r != null && (helperCode(a)?.let { it < maxOf(r.code, currentCode(a)) } == true)
+            val helperOld = r != null && (helperCode(a)?.let { it < Contact.HELPER_VERSION } == true)
             main.post {
                 if (a.isFinishing) return@post
                 if (r != null && (r.code > currentCode(a) || helperOld)) offer(a, r)
@@ -175,7 +175,7 @@ object Updater {
         val dlg = AlertDialog.Builder(a).setTitle("새 버전 받는 중…").setView(bar).setCancelable(false).show()
         io.execute {
             val helper = helperCode(a)
-            if (helper != null && helper < maxOf(r.code, currentCode(a)) && r.callerUrl != null) {
+            if (helper != null && helper < Contact.HELPER_VERSION && r.callerUrl != null) {
                 download(a, r.callerUrl, "sy-caller-${r.code}.apk") { p -> main.post { bar.progress = p / 2 } }
                     ?.let { install(a, it, Contact.HELPER_PKG); Thread.sleep(8000) }
             }

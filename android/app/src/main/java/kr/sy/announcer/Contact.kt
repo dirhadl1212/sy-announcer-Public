@@ -45,13 +45,13 @@ object Contact {
     /** 도우미가 안내방송 앱보다 옛 버전인지 (둘은 항상 같은 번호로 함께 빌드됨) */
     @Suppress("DEPRECATION")
     fun helperOutdated(ctx: Context): Boolean = try {
-        val pm = ctx.packageManager
-        val h = pm.getPackageInfo(HELPER_PKG, 0)
-        val me = pm.getPackageInfo(ctx.packageName, 0)
+        val h = ctx.packageManager.getPackageInfo(HELPER_PKG, 0)
         val hc = if (android.os.Build.VERSION.SDK_INT >= 28) h.longVersionCode else h.versionCode.toLong()
-        val mc = if (android.os.Build.VERSION.SDK_INT >= 28) me.longVersionCode else me.versionCode.toLong()
-        hc < mc
+        hc < HELPER_VERSION
     } catch (_: Exception) { false }
+
+    /** 도우미 최신 번호 (caller/build.gradle.kts의 versionCode와 같게). 도우미가 실제로 바뀔 때만 올림 */
+    const val HELPER_VERSION = 30001L
 
     private fun dialIntent(phone: String): Intent =
         Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
