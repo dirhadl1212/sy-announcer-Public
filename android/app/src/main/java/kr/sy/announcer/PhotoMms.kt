@@ -93,6 +93,9 @@ object PhotoMms {
 
         val stamp = System.currentTimeMillis()
         val allImages = ArrayList<Uri>()
+        val fb = Fallback(plate, phone, text, allImages, stamp)
+        lastFallback = fb
+        finished = false
         groups.forEachIndexed { gi, g ->
             val parts = ArrayList<MmsPdu.Part>()
             if (gi == 0 && text.isNotEmpty()) parts.add(MmsPdu.Part("text/plain", "text.txt", text.toByteArray(Charsets.UTF_8)))
@@ -118,31 +121,40 @@ object PhotoMms {
                 "kr.sy.announcer.permission.CALL"
             )
         }
-        lastFallback = Fallback(plate, phone, text, allImages)
         Status.post("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
+        // 45초 안에 '보냈음' 소식이 없으면 (도우미가 못 받았거나 휴대폰이 막음) 사진 붙은 문자 화면을 알림으로
+        thread {
+            Thread.sleep(45_000)
+            if (lastFallback === fb && !finished) {
+                finished = true
+                Status.post("사진 문자 자동 발송이 확인되지 않습니다. 알림을 눌러 보내기만 하세요.", false)
+                openComposer(ctx, fb)
+            }
+        }
     }
 
     // ───────── 발송 결과 (도우미 → 안내방송 앱) ─────────
 
-    private data class Fallback(val plate: String, val phone: String, val text: String, val images: List<Uri>)
+    private data class Fallback(val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long)
     @Volatile private var lastFallback: Fallback? = null
-    private var failedOnce = false
+    @Volatile private var finished = false
 
     fun onResult(ctx: Context, ok: Boolean, part: Int, total: Int, code: Int) {
         val fb = lastFallback
+        if (finished) return
         if (ok) {
             if (part >= total) {
+                finished = true
                 val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
                 Status.post("$t  ${fb?.let { Plates.pretty(it.plate) } ?: ""} 정비 사진 문자 보냄" +
                         (fb?.let { " (${Phones.pretty(it.phone)}, 사진 ${it.images.size}장)" } ?: ""), false)
             }
             return
         }
-        if (fb == null || failedOnce) return
-        failedOnce = true
+        if (fb == null) return
+        finished = true
         Status.post("사진 문자 자동 발송이 안 됐습니다 (오류 $code). 알림을 눌러 보내기만 하세요.", false)
         openComposer(ctx, fb)
-        Thread { Thread.sleep(60_000); failedOnce = false }.start()
     }
 
     /** 사진·번호·문구가 채워진 문자 화면 (알림으로) */

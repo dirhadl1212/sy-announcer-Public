@@ -114,9 +114,38 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         render()
     }
 
+    /** 문자·전화·연락처·메신저 같은 앱 화면은 절대 읽지 않음 (남의 번호를 고객 번호로 착각하지 않게) */
+    private val NEVER_READ = listOf("messag", "mms", "dialer", "contacts", "incallui", "telecom", "kakao", "launcher", "gallery", "camera")
+
+    /** 휴대폰·태블릿에 설치된 카호스 앱 (이름에 '카호스'가 들어간 앱) */
+    private val carhosPkg: String? by lazy {
+        try {
+            val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            packageManager.queryIntentActivities(i, 0).firstOrNull { ri ->
+                val label = ri.loadLabel(packageManager).toString()
+                val pk = ri.activityInfo.packageName
+                label.contains("카호스") || pk.contains("carhos", true) || pk.contains("hitchicar", true)
+            }?.activityInfo?.packageName
+        } catch (_: Exception) { null }
+    }
+
+    /** 이 화면이 카호스인지 (카호스 앱을 못 찾았으면 문자·전화 같은 앱만 아니면 됨) */
+    private fun isCarhos(pkg: String): Boolean {
+        carhosPkg?.let { return pkg == it }
+        return NEVER_READ.none { pkg.contains(it, true) }
+    }
+
+    private var lastPkg = ""
+
     private fun scan(pkg: String, texts: List<String>, selFlags: BooleanArray) {
         val ov = overlay ?: return
         if (pkg in IGNORE) return
+        lastPkg = pkg
+        if (!isCarhos(pkg)) {
+            // 카호스가 아닌 화면: 글자를 읽지 않음. '모든 앱 위에 띄우기'면 창만 그대로
+            if (prefs.allApps && pkg != packageName) ov.show() else ov.hide()
+            return
+        }
         if (pkg == packageName) { ov.hide(); return }
 
         val all = LinkedHashSet<String>()
@@ -181,19 +210,21 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         overlay?.update(p, src, auto.candidates, manualPlate != null, ph)
         scheduleSave(p)
         // 화면에 번호가 없으면 휴대폰 연락처에서 찾아서 표시
-        if (p != null && ph == null) Contact.lookup(this, p, snippet(p))
+        if (p != null && ph == null && isCarhos(lastPkg)) Contact.lookup(this, p, snippet(p))
     }
 
     // 같은 차량·번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (잠깐 스친 화면은 저장 안 함)
     private var saveKey: String? = null
     private fun scheduleSave(p: String?) {
+        // 연락처 자동 저장은 카호스 화면에서 본 번호만
+        if (!isCarhos(lastPkg)) { saveKey = null; return }
         val ph = adjacentPhone
         val key = if (p != null && ph != null && ph.startsWith("01")) "$p/$ph" else null
         if (key == saveKey) return
         saveKey = key
         if (key == null) return
         handler.postDelayed({
-            if (saveKey == key && currentPlate == p && adjacentPhone == ph) Contact.save(this, p!!, ph!!, snippet(p))
+            if (saveKey == key && currentPlate == p && adjacentPhone == ph && isCarhos(lastPkg)) Contact.save(this, p!!, ph!!, snippet(p))
         }, 3000)
     }
 
