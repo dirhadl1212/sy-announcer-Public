@@ -183,6 +183,8 @@ object Contact {
         saveResults["$plate/$phone"] = msg
         Status.post(msg, false)
         val p = Prefs(ctx)
+        // 이미 연락처에 있는 경우는 알릴 필요 없음 (화면 표시만)
+        if (kind == "exists") return
         if (isPhone(ctx)) {
             // 휴대폰: 안내방송 앱 알림
             val nm = ctx.getSystemService(NotificationManager::class.java)

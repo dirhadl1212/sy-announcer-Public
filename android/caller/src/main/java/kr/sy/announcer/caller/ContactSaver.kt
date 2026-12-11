@@ -31,7 +31,13 @@ object ContactSaver {
     }
 
     fun save(ctx: Context, plate: String, phone: String, snippet: String): Result = synchronized(lock) {
-        val name = CarName.contactName(snippet, plate) ?: return Result.NoModel
+        val name = CarName.contactName(snippet, plate)
+        if (name == null) {
+            // 차 이름을 못 찾았어도 이 번호가 이미 연락처에 있으면 그걸로 됨 ('저장 안 함' 알림 안 띄움)
+            val have = existingNames(ctx, phone)
+            if (have.isNotEmpty()) return Result.Exists(have.first())
+            return Result.NoModel
+        }
         val want = name.replace(" ", "").lowercase()
         existingNames(ctx, phone).firstOrNull { it.replace(Regex("\\s"), "").lowercase().contains(want) }
             ?.let { return Result.Exists(it) }
