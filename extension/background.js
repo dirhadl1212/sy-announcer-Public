@@ -154,3 +154,74 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'sy-update') checkLocalUpdate();
 });
 chrome.runtime.onStartup.addListener(checkLocalUpdate);
+
+// ───────── 태블릿이 시키는 일 받기: '카호스 목록 새로 받아 와' ─────────
+// 카호스 탭의 화면 스크립트가 계속 물어보면(pcpoll) 여기서 태블릿에 대신 물어봄.
+// 새로 받기는 지금 보고 있는 화면은 그대로 두고, 안 보이는 탭을 잠깐 열어서 함.
+let pollerTab = null;
+let pollerSeen = 0;
+const refreshTabs = new Map(); // tabId → 닫을 시각
+
+async function pcpoll(host, code) {
+  const h = String(host || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!h) return [];
+  const base = h.includes(':') ? `http://${h}` : `http://${h}:8765`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 32000);
+  try {
+    const res = await fetch(`${base}/pcinbox?code=${encodeURIComponent(code || '')}`, { signal: ctrl.signal });
+    if (!res.ok) return [];
+    const j = await res.json().catch(() => ({}));
+    return Array.isArray(j.jobs) ? j.jobs : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function refreshCarhos() {
+  // 이미 새로 받는 중이면 또 열지 않음
+  for (const [id, until] of refreshTabs) if (until > Date.now()) return;
+  try {
+    const tab = await chrome.tabs.create({ url: 'https://carhos.com/repair-order#sy-refresh', active: false });
+    refreshTabs.set(tab.id, Date.now() + 40000);
+    setTimeout(() => closeRefresh(tab.id), 40000); // 길어도 40초 뒤엔 닫음
+  } catch {}
+}
+
+function closeRefresh(id) {
+  if (!refreshTabs.has(id)) return;
+  refreshTabs.delete(id);
+  chrome.tabs.remove(id).catch(() => {});
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'pcpoll') {
+    const tabId = sender.tab && sender.tab.id;
+    // 카호스 탭이 여러 개면 하나만 물어봄
+    if (pollerTab != null && pollerTab !== tabId && Date.now() - pollerSeen < 60000) {
+      sendResponse({ skip: true });
+      return false;
+    }
+    pollerTab = tabId;
+    pollerSeen = Date.now();
+    pcpoll(msg.host, msg.code).then(async (jobs) => {
+      pollerSeen = Date.now();
+      if (jobs.some((j) => j.action === 'refresh')) await refreshCarhos();
+      sendResponse({ jobs });
+    });
+    return true;
+  }
+  if (msg.type === 'refresh-done') {
+    const id = sender.tab && sender.tab.id;
+    if (id != null) setTimeout(() => closeRefresh(id), 1500);
+    return false;
+  }
+  return false;
+});
+
+chrome.tabs.onRemoved.addListener((id) => {
+  refreshTabs.delete(id);
+  if (id === pollerTab) pollerTab = null;
+});

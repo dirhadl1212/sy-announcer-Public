@@ -263,6 +263,11 @@ object Contact {
     fun handle(ctx: Context, action: String, plate: String?, phone0: String, info0: String = ""): Int {
         var phone = phone0
         var info = info0
+        // 태블릿(중심 기기): PC에 카호스 목록을 새로 받아 오라고 시킨 뒤 최신 사진으로 휴대폰에 넘김
+        if (action == "photo" && plate != null && !Prefs(ctx).forward && !isPhone(ctx) && phoneOnline()) {
+            photoViaPc(plate, phone, info)
+            return 200
+        }
         if (action == "photo" && plate != null) {
             // 사진 목록이 안 왔으면 태블릿 보관함(PC 카호스 화면에서 받은 것)에서
             val given = info.trim()
@@ -298,6 +303,48 @@ object Contact {
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
             "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
+        }
+    }
+
+    // ───────── 태블릿 ↔ PC: '카호스 목록 새로 받아 와' 요청 ─────────
+
+    private val pcInbox = LinkedBlockingQueue<JSONObject>()
+    @Volatile var pcSeen = 0L
+    fun pcOnline() = System.currentTimeMillis() - pcSeen < 70_000L
+
+    /** PC 확장이 /pcinbox로 물어보면 최대 25초 기다렸다가 요청을 넘김 */
+    fun takePcInbox(): JSONArray {
+        pcSeen = System.currentTimeMillis()
+        val out = JSONArray()
+        val first = pcInbox.poll(25, TimeUnit.SECONDS)
+        pcSeen = System.currentTimeMillis()
+        val list = mutableListOf<JSONObject>()
+        if (first != null) list.add(first)
+        pcInbox.drainTo(list)
+        for (j in list) if (System.currentTimeMillis() - j.optLong("at") < 30_000L) out.put(j)
+        return out
+    }
+
+    private fun photoViaPc(plate: String, phone0: String, given: String) {
+        thread(name = "photo-pc") {
+            val t0 = System.currentTimeMillis()
+            if (pcOnline()) {
+                pcInbox.offer(JSONObject().put("action", "refresh").put("plate", plate).put("at", t0))
+                Status.post("${Plates.pretty(plate)} PC에서 카호스 최신 사진 확인 중…", true)
+                if (!PhotoCache.waitNewer(plate, t0, 30_000L))
+                    Status.post("PC에서 최신 목록을 못 받아 왔습니다. 마지막으로 받은 사진으로 보냅니다.", false)
+            }
+            val obj = PhotoCache.get(plate) ?: given.trim().let {
+                when {
+                    it.startsWith("[") -> JSONObject().put("photos", PhotoCache.clean(JSONArray(it)))
+                    it.startsWith("{") -> JSONObject(it)
+                    else -> null
+                }
+            }
+            val phone = phone0.ifBlank { obj?.optString("mobile")?.filter(Char::isDigit).orEmpty() }
+            inbox.offer(JSONObject().put("action", "photo").put("plate", plate).put("phone", phone)
+                .put("info", obj?.toString() ?: "").put("at", System.currentTimeMillis()))
+            Status.post("${Plates.pretty(plate)} 정비 사진 문자를 휴대폰으로 넘겼습니다.", false)
         }
     }
 

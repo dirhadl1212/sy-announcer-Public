@@ -756,7 +756,7 @@
       if (o.photos == null && prev) cur.photos = prev.photos;
       if (o.mediaOnly && prev) { cur.mobile = prev.mobile; cur.customer = prev.customer; }
       orderCache[key] = cur;
-      if (cur.photos && cur.photos.length) pushQueue[key] = cur;
+      if (Array.isArray(cur.photos)) pushQueue[key] = cur; // 사진 0장도 알림 (최신 상태)
     }
     clearTimeout(pushTimer);
     pushTimer = setTimeout(pushOrders, 2000);
@@ -765,7 +765,25 @@
     const list = Object.values(pushQueue).slice(0, 100);
     for (const k of Object.keys(pushQueue)) delete pushQueue[k];
     if (!list.length || !String(settings.tabletHost || '').trim()) return;
-    remote('photos', { orders: list.map((o) => ({ plate: o.plate, mobile: o.mobile || '', photos: o.photos || [] })) });
+    remote('photos', { orders: list.map((o) => ({ plate: o.plate, mobile: o.mobile || '', photos: o.photos || [] })) })
+      .then(() => { if (IS_REFRESH) chrome.runtime.sendMessage({ type: 'refresh-done' }).catch(() => {}); });
+  }
+
+  // 태블릿이 '카호스 목록 새로 받아 와' 하면 PC 확장이 안 보이는 탭을 잠깐 열어 받음.
+  // 그 안 보이는 탭에서는 창을 띄우지 않고 목록만 넘긴 뒤 닫힘.
+  const IS_REFRESH = /carhos\.com$/.test(location.hostname) && location.hash.includes('sy-refresh');
+  async function pcLoop() {
+    while (true) {
+      try {
+        if (!String(settings.tabletHost || '').trim()) { await sleep(10000); continue; }
+        const r = await chrome.runtime.sendMessage({ type: 'pcpoll', host: settings.tabletHost, code: settings.tabletCode });
+        if (!r || r.skip) await sleep(20000);
+        else if (!r.jobs || !r.jobs.length) await sleep(300);
+      } catch (e) {
+        if (/invalidated/i.test(String(e))) return; // 확장이 업데이트됨 → 페이지 새로고침 때 다시 시작
+        await sleep(5000);
+      }
+    }
   }
   function cachedOrder(plate) {
     const k = norm(plate || '');
@@ -1161,6 +1179,8 @@
     }
     selector = v[K.selector] || null;
     pos = v[K.pos] || null;
+    if (IS_REFRESH) return; // 목록 새로 받기용 탭: 창 없이 목록만 넘김
+    if (/carhos\.com$/.test(location.hostname)) pcLoop();
     if (v[K.enabled]) {
       enabled = true;
       mount();

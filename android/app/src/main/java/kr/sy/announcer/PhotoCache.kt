@@ -12,6 +12,7 @@ object PhotoCache {
     private val NEVER = setOf("PLATE_NUMBER", "MILEAGE")
     private data class Entry(val plate: String, val mobile: String, val photos: JSONArray, val at: Long)
     private val map = LinkedHashMap<String, Entry>()
+    private val lock = Object()
 
     fun put(orders: JSONArray) = synchronized(map) {
         for (i in 0 until orders.length()) {
@@ -22,6 +23,20 @@ object PhotoCache {
             map[plate] = Entry(plate, o.optString("mobile").filter(Char::isDigit), clean(o.optJSONArray("photos")), System.currentTimeMillis())
         }
         while (map.size > 300) map.remove(map.keys.first())
+        synchronized(lock) { lock.notifyAll() }
+    }
+
+    /** 이 차량 목록이 since 이후에 새로 들어올 때까지 최대 timeoutMs 기다림 */
+    fun waitNewer(plate: String, since: Long, timeoutMs: Long): Boolean {
+        val want = Plates.normalize(plate)
+        val end = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val e = synchronized(map) { map[want] ?: map.values.lastOrNull { it.plate.takeLast(5) == want.takeLast(5) } }
+            if (e != null && e.at >= since) return true
+            val left = end - System.currentTimeMillis()
+            if (left <= 0) return false
+            synchronized(lock) { lock.wait(minOf(left, 1000)) }
+        }
     }
 
     /** {"plate","mobile","photos":[{url,type}]} 또는 null */

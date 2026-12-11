@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
  */
 class HttpServer(private val ctx: Context, private val port: Int) {
     private var server: ServerSocket? = null
-    private val pool = Executors.newFixedThreadPool(6)
+    private val pool = Executors.newFixedThreadPool(10)
     @Volatile private var running = false
 
     fun start() {
@@ -145,6 +145,11 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         val info = if (path == "/photo") param("photos").take(30000) else param("info").take(3000)
                         val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, info)
                         respond(sock, st, JSONObject().put("ok", st == 200))
+                    }
+                    "/pcinbox" -> {
+                        // PC 확장이 '할 일 있어?' 하고 물어봄 (카호스 목록 새로 받기)
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        respond(sock, 200, JSONObject().put("ok", true).put("jobs", Contact.takePcInbox()))
                     }
                     "/photos" -> {
                         // PC 크롬 카호스 화면에서 읽은 차량별 정비 사진 목록 보관
