@@ -233,6 +233,9 @@ object Contact {
     fun photo(ctx: Context, plate: String, phone: String) {
         // 휴대폰에 카호스 로그인이 있으면 바로, 없으면 태블릿(PC 카호스 화면에서 받은 사진 목록 보관)을 거쳐서
         if (dialsHere(ctx) && (Carhos.loggedIn(ctx) || !Prefs(ctx).forward)) {
+            if (!Carhos.loggedIn(ctx)) {
+                Status.post("사진 문자는 태블릿·PC를 거쳐야 합니다. 이 휴대폰의 '방송 스피커'를 '태블릿으로 보내기'로 설정하세요.", false); return
+            }
             PhotoMms.send(ctx, plate, phone.ifBlank { null }, ""); return
         }
         send(ctx, "photo", plate, phone, "")
@@ -266,7 +269,7 @@ object Contact {
         var phone = phone0
         var info = info0
         // 태블릿(중심 기기): PC에 카호스 목록을 새로 받아 오라고 시킨 뒤 최신 사진으로 휴대폰에 넘김
-        if (action == "photo" && plate != null && !Prefs(ctx).forward && !isPhone(ctx) && phoneOnline()) {
+        if (action == "photo" && plate != null && !Prefs(ctx).forward && phoneOnline()) {
             photoViaPc(plate, phone, info)
             return 200
         }
@@ -330,11 +333,16 @@ object Contact {
     private fun photoViaPc(plate: String, phone0: String, given: String) {
         thread(name = "photo-pc") {
             val t0 = System.currentTimeMillis()
+            var why = ""
             if (pcOnline()) {
                 pcInbox.offer(JSONObject().put("action", "refresh").put("plate", plate).put("at", t0))
                 Status.post("${Plates.pretty(plate)} PC에서 카호스 최신 사진 확인 중…", true)
-                if (!PhotoCache.waitNewer(plate, t0, 30_000L))
-                    Status.post("PC에서 최신 목록을 못 받아 왔습니다. 마지막으로 받은 사진으로 보냅니다.", false)
+                if (!PhotoCache.waitNewer(plate, t0, 30_000L)) {
+                    why = "PC가 카호스 목록을 30초 안에 받아 오지 못했습니다. PC 크롬의 카호스 로그인을 확인하세요."
+                    Status.post(why, false)
+                }
+            } else {
+                why = "PC 크롬에 카호스 탭이 열려 있지 않습니다 (또는 확장 업데이트 후 카호스 탭을 새로고침하지 않음)."
             }
             val obj = PhotoCache.get(plate) ?: given.trim().let {
                 when {
@@ -346,7 +354,8 @@ object Contact {
             // 사진 문자는 카호스 고객 번호(숫자)로 보냄 — 연락처 이름과는 상관없음
             val phone = obj?.optString("mobile")?.filter(Char::isDigit)?.takeIf { it.isNotEmpty() } ?: phone0
             inbox.offer(JSONObject().put("action", "photo").put("plate", plate).put("phone", phone)
-                .put("info", obj?.toString() ?: "").put("at", System.currentTimeMillis()))
+                .put("info", (obj ?: JSONObject().put("error", why.ifEmpty { "PC에서 받은 사진 목록이 없습니다." })).toString())
+                .put("at", System.currentTimeMillis()))
             Status.post("${Plates.pretty(plate)} 정비 사진 문자를 휴대폰으로 넘겼습니다.", false)
         }
     }

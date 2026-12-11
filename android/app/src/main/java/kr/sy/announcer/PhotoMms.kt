@@ -59,6 +59,11 @@ object PhotoMms {
     } catch (_: Exception) { null }
 
     private fun run(ctx: Context, plate: String, screenPhone: String?, info: String) {
+        // 태블릿이 PC에서 목록을 못 받아 온 이유가 있으면 그대로 보여 줌
+        try {
+            val err = org.json.JSONObject(info).optString("error")
+            if (err.isNotBlank() && !Carhos.loggedIn(ctx)) return Status.post("${Plates.pretty(plate)} 사진 목록 없음: $err", false)
+        } catch (_: Exception) {}
         val order = (if (info.isNotBlank()) fromInfo(plate, info) else null)
             ?: (if (Carhos.loggedIn(ctx)) Carhos.findOrder(ctx, plate) else null)
             ?: return Status.post(
