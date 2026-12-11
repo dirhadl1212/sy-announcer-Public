@@ -237,6 +237,13 @@ object Contact {
         } else showStatusEverywhere(msg)
     }
 
+    /** 태블릿이 진행 상황을 태블릿 창 + PC 창 + 휴대폰 화면에 (휴대폰에서 눌렀을 때도 보이게) */
+    private fun hubSay(msg: String, busy: Boolean) {
+        Status.post(msg, busy)
+        if (pcOnline()) pcInbox.offer(JSONObject().put("action", "status").put("msg", msg).put("at", System.currentTimeMillis()))
+        if (phoneOnline()) inbox.offer(JSONObject().put("action", "status").put("phone", "").put("info", msg).put("at", System.currentTimeMillis()))
+    }
+
     /** 태블릿: 받은 소식을 태블릿 창과 PC 창에 */
     fun showStatusEverywhere(msg: String) {
         Status.post(msg, false)
@@ -322,6 +329,7 @@ object Contact {
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
             "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
+            "status" -> Status.post(info, false)
         }
     }
 
@@ -350,10 +358,10 @@ object Contact {
             var why = ""
             if (pcOnline()) {
                 pcInbox.offer(JSONObject().put("action", "refresh").put("plate", plate).put("at", t0))
-                Status.post("${Plates.pretty(plate)} PC에서 카호스 최신 사진 확인 중…", true)
+                hubSay("${Plates.pretty(plate)} PC에서 카호스 최신 사진 확인 중…", true)
                 if (!PhotoCache.waitNewer(plate, t0, 30_000L)) {
                     why = "PC가 카호스 목록을 30초 안에 받아 오지 못했습니다. PC 크롬의 카호스 로그인을 확인하세요."
-                    Status.post(why, false)
+                    hubSay(why, false)
                 }
             } else {
                 why = "PC 크롬에 카호스 탭이 열려 있지 않습니다 (또는 확장 업데이트 후 카호스 탭을 새로고침하지 않음)."
@@ -370,7 +378,7 @@ object Contact {
             inbox.offer(JSONObject().put("action", "photo").put("plate", plate).put("phone", phone)
                 .put("info", (obj ?: JSONObject().put("error", why.ifEmpty { "PC에서 받은 사진 목록이 없습니다." })).toString())
                 .put("at", System.currentTimeMillis()))
-            Status.post("${Plates.pretty(plate)} 정비 사진 문자를 휴대폰으로 넘겼습니다.", false)
+            hubSay("${Plates.pretty(plate)} 정비 사진 문자를 휴대폰으로 넘겼습니다.", false)
         }
     }
 
