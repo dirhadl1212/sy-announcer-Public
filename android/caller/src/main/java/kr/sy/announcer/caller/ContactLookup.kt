@@ -8,7 +8,7 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
  *  1순위: 사장님 저장 방식 이름 (예: K3 0474, 스파크1883 — 카호스 화면의 차 이름으로 만든 것)
  *         또는 차번호 전체 (예: 83머4472)
  *  2순위: 한글+뒤 4자리 (예: 머4472)
- *  (카호스 고객 이름으로는 찾지 않음 — 연락처 이름과 다를 수 있어서)
+ *  3순위: 카호스 고객 이름(예: 김지은)과 똑같은 이름의 연락처가 딱 한 명일 때
  *  4순위: 뒤 4자리만 맞는 연락처가 딱 하나일 때 (표시만, 카호스 등록은 안 함)
  * 휴대폰 번호(010 등)를 우선으로 고름.
  */
@@ -26,8 +26,9 @@ object ContactLookup {
         val customer = CUSTOMER.find(info)?.groupValues?.get(1)?.trim().orEmpty()
         val snippet = info.replace(CUSTOMER, "")
         // 차 이름으로 확실히 맞으면 그것, 아니면 카호스 고객 이름, 그것도 없으면 뒤 4자리만 맞은 것
-        // 카호스 고객 이름과 연락처 이름은 다를 수 있어 이름으로는 찾지 않음 (차 이름+뒤4자리 / 차번호로만)
-        return byCar(ctx, plate, snippet)
+        val car = byCar(ctx, plate, snippet)
+        if (car?.strong == true) return car
+        return byName(ctx, customer) ?: car
     }
 
     /**

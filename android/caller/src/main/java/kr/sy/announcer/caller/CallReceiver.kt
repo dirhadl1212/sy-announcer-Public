@@ -28,11 +28,6 @@ class CallReceiver : BroadcastReceiver() {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
-        if (phone.isEmpty() && sms) {
-            // 문자는 카호스에 등록된 번호로만 보냄 (연락처에서 짐작하지 않음)
-            Toast.makeText(context, "$plate: 카호스에 고객 전화번호가 없어 문자를 보내지 않았습니다.", Toast.LENGTH_LONG).show()
-            return
-        }
         if (phone.isEmpty()) {
             // 화면에 번호가 없으면 휴대폰 연락처에서 차번호로 찾기
             phone = ContactLookup.find(context, plate, intent.getStringExtra("info").orEmpty()) ?: run {
