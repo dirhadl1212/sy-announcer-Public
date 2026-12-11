@@ -152,12 +152,12 @@ object PhotoMms {
             try { ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         }
         ctx.sendBroadcast(
-            Intent(HELPER_MMS).setPackage(Contact.HELPER_PKG)
+            // 받는 곳을 정확히 지정 (data를 붙이면 도우미 필터와 안 맞아 전달이 안 됨)
+            Intent(HELPER_MMS).setComponent(android.content.ComponentName(Contact.HELPER_PKG, "${Contact.HELPER_PKG}.CallReceiver"))
                 .putExtra("uri", uri.toString())
                 .putExtra("plate", fb.plate).putExtra("phone", fb.phone)
                 .putExtra("part", gi + 1).putExtra("total", fb.groupParts.size)
-                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .setData(uri),
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND),
             "kr.sy.announcer.permission.CALL"
         )
     }
@@ -176,7 +176,7 @@ object PhotoMms {
             if (lastFallback === fb && !finished) {
                 finished = true
                 // 어디서 멈췄는지 같이 알려 줌
-                val why = if (fb.accepted.none { it }) "도우미가 요청을 받지 못함 — 도우미를 업데이트하고 한 번 열어 주세요"
+                val why = if (fb.accepted.none { it }) "도우미가 요청을 받지 못함"
                     else "통신사 응답 없음 — 휴대폰 '모바일 데이터'가 켜져 있는지 확인하세요 (사진 문자는 모바일 데이터로 나감)"
                 say("사진 문자 자동 발송이 안 됐습니다: $why. 알림을 눌러 보내기만 하세요.", false)
                 openComposer(ctx, fb)
