@@ -98,9 +98,7 @@ object PhotoMms {
 
         val stamp = System.currentTimeMillis()
         val allImages = ArrayList<Uri>()
-        val fb = Fallback(plate, phone, text, allImages, stamp)
-        lastFallback = fb
-        finished = false
+        val groupParts = ArrayList<List<MmsPdu.Part>>()
         groups.forEachIndexed { gi, g ->
             val parts = ArrayList<MmsPdu.Part>()
             if (gi == 0 && text.isNotEmpty()) parts.add(MmsPdu.Part("text/plain", "text.txt", text.toByteArray(Charsets.UTF_8)))
@@ -110,29 +108,55 @@ object PhotoMms {
                 val f = File(dir, name).apply { writeBytes(b) }
                 allImages.add(uriOf(ctx, f))
             }
-            val pdu = File(dir, "send_$stamp-$gi.pdu").apply { writeBytes(MmsPdu.sendReq(phone, parts, "$stamp$gi")) }
-            val uri = uriOf(ctx, pdu)
-            // 실제로 파일을 읽는 전화 시스템과 도우미에게 읽기 허락
-            for (pkg in listOf(Contact.HELPER_PKG, "com.android.phone", "com.android.mms.service", "com.samsung.android.mms.service")) {
-                try { ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-            }
-            ctx.sendBroadcast(
-                Intent(HELPER_MMS).setPackage(Contact.HELPER_PKG)
-                    .putExtra("uri", uri.toString())
-                    .putExtra("plate", plate).putExtra("phone", phone)
-                    .putExtra("part", gi + 1).putExtra("total", groups.size)
-                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    .setData(uri),
-                "kr.sy.announcer.permission.CALL"
-            )
+            groupParts.add(parts)
         }
+        val fb = Fallback(plate, phone, text, allImages, stamp, groupParts,
+            IntArray(groupParts.size), BooleanArray(groupParts.size))
+        lastFallback = fb
+        finished = false
         Status.post("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
-        // 45초 안에 '보냈음' 소식이 없으면 (도우미가 못 받았거나 휴대폰이 막음) 사진 붙은 문자 화면을 알림으로
+        // 1차: 휴대폰 기본 문자 앱과 같은 형식(사진+배치 정보)으로
+        for (gi in groupParts.indices) sendGroup(ctx, fb, gi)
+        watch(ctx, fb)
+    }
+
+    /** 한 통 보내기 (1차: 기본 문자 앱 형식, 2차: 단순 형식) */
+    private fun sendGroup(ctx: Context, fb: Fallback, gi: Int) {
+        fb.attempt[gi]++
+        val related = fb.attempt[gi] == 1
+        val dir = mmsDir(ctx)
+        val pdu = File(dir, "send_${fb.stamp}-$gi-${fb.attempt[gi]}.pdu")
+            .apply { writeBytes(MmsPdu.sendReq(fb.phone, fb.groupParts[gi], "${fb.stamp}$gi${fb.attempt[gi]}", related)) }
+        val uri = uriOf(ctx, pdu)
+        // 실제로 파일을 읽는 전화 시스템과 도우미에게 읽기 허락
+        for (pkg in listOf(Contact.HELPER_PKG, "com.android.phone", "com.android.mms.service", "com.samsung.android.mms.service")) {
+            try { ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        }
+        ctx.sendBroadcast(
+            Intent(HELPER_MMS).setPackage(Contact.HELPER_PKG)
+                .putExtra("uri", uri.toString())
+                .putExtra("plate", fb.plate).putExtra("phone", fb.phone)
+                .putExtra("part", gi + 1).putExtra("total", fb.groupParts.size)
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .setData(uri),
+            "kr.sy.announcer.permission.CALL"
+        )
+    }
+
+    /** 40초마다 확인: 소식 없는 통은 다른 형식으로 한 번 더, 그래도 안 되면 그때만 알림 */
+    private fun watch(ctx: Context, fb: Fallback) {
         thread {
-            Thread.sleep(45_000)
+            Thread.sleep(40_000)
+            if (lastFallback !== fb || finished) return@thread
+            var resent = false
+            for (gi in fb.groupParts.indices) if (!fb.sent[gi] && fb.attempt[gi] < 2) { sendGroup(ctx, fb, gi); resent = true }
+            if (resent) {
+                Status.post("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중…", false)
+                Thread.sleep(40_000)
+            }
             if (lastFallback === fb && !finished) {
                 finished = true
-                Status.post("사진 문자 자동 발송이 확인되지 않습니다. 알림을 눌러 보내기만 하세요.", false)
+                Status.post("사진 문자 자동 발송이 안 됐습니다. 알림을 눌러 보내기만 하세요.", false)
                 openComposer(ctx, fb)
             }
         }
@@ -140,23 +164,32 @@ object PhotoMms {
 
     // ───────── 발송 결과 (도우미 → 안내방송 앱) ─────────
 
-    private data class Fallback(val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long)
+    private class Fallback(
+        val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long,
+        val groupParts: List<List<MmsPdu.Part>>, val attempt: IntArray, val sent: BooleanArray
+    )
     @Volatile private var lastFallback: Fallback? = null
     @Volatile private var finished = false
 
     fun onResult(ctx: Context, ok: Boolean, part: Int, total: Int, code: Int) {
-        val fb = lastFallback
+        val fb = lastFallback ?: return
         if (finished) return
+        val gi = (part - 1).coerceIn(0, fb.groupParts.size - 1)
         if (ok) {
-            if (part >= total) {
+            fb.sent[gi] = true
+            if (fb.sent.all { it }) {
                 finished = true
                 val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-                Status.post("$t  ${fb?.let { Plates.pretty(it.plate) } ?: ""} 정비 사진 문자 보냄" +
-                        (fb?.let { " (${Phones.pretty(it.phone)}, 사진 ${it.images.size}장)" } ?: ""), false)
+                Status.post("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, 사진 ${fb.images.size}장)", false)
             }
             return
         }
-        if (fb == null) return
+        // 실패: 다른 형식으로 한 번 더 자동으로
+        if (fb.attempt[gi] < 2) {
+            Status.post("${Plates.pretty(fb.plate)} 사진 문자 다른 방식으로 다시 보내는 중… (오류 $code)", false)
+            thread { sendGroup(ctx, fb, gi) }
+            return
+        }
         finished = true
         Status.post("사진 문자 자동 발송이 안 됐습니다 (오류 $code). 알림을 눌러 보내기만 하세요.", false)
         openComposer(ctx, fb)
@@ -240,22 +273,65 @@ object MmsPdu {
         out.write(s.toByteArray(Charsets.US_ASCII)); out.write(0)
     }
 
-    fun sendReq(to: String, parts: List<Part>, txId: String): ByteArray {
+    private fun smil(parts: List<Part>): ByteArray {
+        val sb = StringBuilder()
+        sb.append("<smil><head><layout><root-layout/>")
+        sb.append("<region id=\"Image\" top=\"0\" left=\"0\" height=\"80%\" width=\"100%\" fit=\"meet\"/>")
+        sb.append("<region id=\"Text\" top=\"80%\" left=\"0\" height=\"20%\" width=\"100%\" fit=\"scroll\"/>")
+        sb.append("</layout></head><body>")
+        for (p in parts) {
+            if (p.contentType == "text/plain") sb.append("<par dur=\"5000ms\"><text src=\"${p.name}\" region=\"Text\"/></par>")
+            else sb.append("<par dur=\"5000ms\"><img src=\"${p.name}\" region=\"Image\"/></par>")
+        }
+        sb.append("</body></smil>")
+        return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    /** related=true: 휴대폰 기본 문자 앱과 같은 형식(사진 + SMIL 배치 정보), false: 단순 묶음 */
+    fun sendReq(to: String, parts: List<Part>, txId: String, related: Boolean): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(0x8C); out.write(0x80)          // 메시지 종류: 보내기
         out.write(0x98); text("T$txId", out)       // 거래 번호
         out.write(0x8D); out.write(0x92)          // 버전 1.2
         out.write(0x89); out.write(0x01); out.write(0x81) // 보내는 사람: 내 번호 자동
         out.write(0x97); text("${to.filter(Char::isDigit)}/TYPE=PLMN", out) // 받는 사람
-        out.write(0x84); out.write(0xA3)          // 내용 종류: 여러 부분(multipart/mixed)
+        out.write(0x8A); out.write(0x80)          // 메시지 등급: 개인
+        out.write(0x86); out.write(0x81)          // 전달 확인 안 받음
+        out.write(0x90); out.write(0x81)          // 읽음 확인 안 받음
+        if (!related) {
+            out.write(0x84); out.write(0xA3)      // multipart/mixed
+            writeParts(parts, out, false)
+            return out.toByteArray()
+        }
+        // Content-Type: multipart/related; start="<smil>"; type="application/smil"
+        val ct = ByteArrayOutputStream()
+        ct.write(0xB3)
+        ct.write(0x8A); text("<smil>", ct)
+        ct.write(0x89); text("application/smil", ct)
+        val cb = ct.toByteArray()
+        out.write(0x84)
+        valueLength(cb.size, out)
+        out.write(cb)
+        writeParts(listOf(Part("application/smil", "smil.xml", smil(parts))) + parts, out, true)
+        return out.toByteArray()
+    }
+
+    private fun valueLength(n: Int, out: ByteArrayOutputStream) {
+        if (n < 31) out.write(n) else { out.write(31); uintvar(n, out) }
+    }
+
+    private fun writeParts(parts: List<Part>, out: ByteArrayOutputStream, withIds: Boolean) {
         uintvar(parts.size, out)
         for (p in parts) {
             val h = ByteArrayOutputStream()
-            if (p.contentType == "text/plain") {
-                // text/plain; charset=utf-8
-                h.write(0x03); h.write(0x83); h.write(0x81); h.write(0xEA)
-            } else {
-                h.write(0x9E)                      // image/jpeg
+            when (p.contentType) {
+                "text/plain" -> { h.write(0x03); h.write(0x83); h.write(0x81); h.write(0xEA) } // text/plain; charset=utf-8
+                "image/jpeg" -> h.write(0x9E)
+                else -> text(p.contentType, h)        // application/smil
+            }
+            if (withIds) {
+                val id = if (p.contentType == "application/smil") "<smil>" else "<${p.name.substringBeforeLast('.')}>"
+                h.write(0xC0); h.write(0x22); text(id, h)   // Content-ID: "<...>"
             }
             h.write(0x8E); text(p.name, h)         // Content-Location
             val hb = h.toByteArray()
@@ -264,6 +340,5 @@ object MmsPdu {
             out.write(hb)
             out.write(p.data)
         }
-        return out.toByteArray()
     }
 }
