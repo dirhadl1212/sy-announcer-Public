@@ -7,6 +7,11 @@
   const NEVER = new Set(['PLATE_NUMBER', 'MILEAGE']);
   const RO = /\/api\/v1\/shops\/\d+\/repair-orders/;
   const idPlate = {};
+  // 확장 화면 스크립트가 늦게 준비되면 놓치지 않게 받은 것을 모아 둠
+  const buf = [];
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data && e.data.__syWant && buf.length) window.postMessage({ __syOrders: buf.slice(-300) }, location.origin);
+  });
 
   function photosOf(media) {
     return (media || [])
@@ -36,7 +41,11 @@
         const plate = m && idPlate[m[1]];
         if (plate) out.push({ id: Number(m[1]), plate, photos: photosOf(j.media), mediaOnly: true });
       }
-      if (out.length) window.postMessage({ __syOrders: out }, location.origin);
+      if (out.length) {
+        buf.push(...out);
+        if (buf.length > 600) buf.splice(0, buf.length - 300);
+        window.postMessage({ __syOrders: out }, location.origin);
+      }
     } catch (e) { /* 다른 응답은 무시 */ }
   }
 

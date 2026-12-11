@@ -65,7 +65,7 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         len = l.substring(i + 1).trim().toIntOrNull() ?: 0
                     }
                 }
-                val body = if (len in 1..65536) readN(input, len) else ""
+                val body = if (len in 1..4_000_000) readN(input, len) else ""
                 val path = target.substringBefore('?')
                 val query = parseQuery(target.substringAfter('?', ""))
                 val json = try { if (body.isNotBlank()) JSONObject(body) else JSONObject() } catch (_: Exception) { JSONObject() }

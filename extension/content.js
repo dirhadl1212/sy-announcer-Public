@@ -761,12 +761,19 @@
     clearTimeout(pushTimer);
     pushTimer = setTimeout(pushOrders, 2000);
   });
+  // 화면이 이미 받아 둔 목록 달라고 요청 (확장이 늦게 준비된 경우)
+  window.postMessage({ __syWant: true }, location.origin);
+
   function pushOrders() {
-    const list = Object.values(pushQueue).slice(0, 100);
+    const list = Object.values(pushQueue).slice(0, 200);
     for (const k of Object.keys(pushQueue)) delete pushQueue[k];
     if (!list.length || !String(settings.tabletHost || '').trim()) return;
-    remote('photos', { orders: list.map((o) => ({ plate: o.plate, mobile: o.mobile || '', photos: o.photos || [] })) })
-      .then(() => { if (IS_REFRESH) chrome.runtime.sendMessage({ type: 'refresh-done' }).catch(() => {}); });
+    // 한 번에 너무 크지 않게 15대씩 나눠 보냄
+    const chunks = [];
+    for (let i = 0; i < list.length; i += 15) chunks.push(list.slice(i, i + 15));
+    Promise.all(chunks.map((c) => remote('photos', {
+      orders: c.map((o) => ({ plate: o.plate, mobile: o.mobile || '', photos: o.photos || [] })),
+    }))).then(() => { if (IS_REFRESH) chrome.runtime.sendMessage({ type: 'refresh-done' }).catch(() => {}); });
   }
 
   // 태블릿이 '카호스 목록 새로 받아 와' 하면 PC 확장이 안 보이는 탭을 잠깐 열어 받음.
