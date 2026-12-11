@@ -15,6 +15,7 @@ import android.widget.Toast
 /** 안내방송 앱이 보낸 번호로 바로 전화를 걸거나 완료 문자를 보낸다 */
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "kr.sy.announcer.caller.MMS") return sendMms(context, intent)
         if (intent.action == "kr.sy.announcer.caller.SAVE") return saveContact(context, intent)
         if (intent.action == "kr.sy.announcer.caller.LOOKUP") return lookup(context, intent)
         val sms = intent.action == "kr.sy.announcer.caller.SMS"
@@ -47,6 +48,29 @@ class CallReceiver : BroadcastReceiver() {
         } else {
             context.getSystemService(TelecomManager::class.java)
                 .placeCall(Uri.fromParts("tel", phone, null), Bundle())
+        }
+    }
+
+    /** 안내방송 앱이 만든 사진 문자 파일을 그대로 발송 (결과는 MmsSentReceiver가 안내방송 앱에 알림) */
+    private fun sendMms(context: Context, intent: Intent) {
+        val uri = intent.getStringExtra("uri")?.let { Uri.parse(it) } ?: return
+        val part = intent.getIntExtra("part", 1)
+        val total = intent.getIntExtra("total", 1)
+        if (context.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            MmsSentReceiver.report(context, false, part, total, -1)
+            return
+        }
+        val sent = android.app.PendingIntent.getBroadcast(
+            context, 7000 + part,
+            Intent(context, MmsSentReceiver::class.java).putExtra("part", part).putExtra("total", total),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+        )
+        try {
+            @Suppress("DEPRECATION")
+            val sm = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+            sm.sendMultimediaMessage(context, uri, null, null, sent)
+        } catch (e: Exception) {
+            MmsSentReceiver.report(context, false, part, total, -2)
         }
     }
 

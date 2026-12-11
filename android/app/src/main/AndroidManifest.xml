@@ -77,6 +77,7 @@
             <intent-filter>
                 <action android:name="kr.sy.announcer.FOUND" />
                 <action android:name="kr.sy.announcer.SAVED" />
+                <action android:name="kr.sy.announcer.MMS_RESULT" />
             </intent-filter>
         </receiver>
 

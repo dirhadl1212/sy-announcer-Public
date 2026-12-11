@@ -7,6 +7,11 @@ import android.content.Intent
 /** 전화·문자 도우미가 연락처에서 찾은 번호를 알려 줌 */
 class FoundReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "kr.sy.announcer.MMS_RESULT") {
+            PhotoMms.onResult(context.applicationContext, intent.getBooleanExtra("ok", false),
+                intent.getIntExtra("part", 1), intent.getIntExtra("total", 1), intent.getIntExtra("code", 0))
+            return
+        }
         val plate = Plates.normalize(intent.getStringExtra("plate").orEmpty())
         val phone = intent.getStringExtra("phone").orEmpty().filter(Char::isDigit)
         if (!Plates.isPlate(plate)) return

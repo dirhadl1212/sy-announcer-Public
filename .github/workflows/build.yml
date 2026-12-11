@@ -56,4 +56,4 @@ jobs:
         run: |
           NOTES="$(git log -1 --pretty=%B)"
           gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk android-code.txt android-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
-            --title "대기실 안내방송 ${VERSION_NAME}" --notes "$NOTES" --latest
+            --title "성열 매니저 ${VERSION_NAME}" --notes "$NOTES" --latest

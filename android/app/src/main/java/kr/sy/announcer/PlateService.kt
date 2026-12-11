@@ -223,6 +223,12 @@ class PlateService : AccessibilityService() {
         Contact.sms(this, p, currentPhone ?: "", snippet(p))
     }
 
+    /** 카호스에 등록된 정비 사진을 고객에게 사진 문자로 (휴대폰에서만) */
+    fun photoCustomer() {
+        val p = currentPlate ?: return Status.post("차번호가 없습니다.", false)
+        PhotoMms.send(this, p, currentPhone)
+    }
+
     /** 플로팅 창 버튼에서 호출 */
     fun announce(kind: String) {
         val p = currentPlate

@@ -93,7 +93,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F6F7F4")); addView(col) }
 
         col.addView(TextView(this).apply {
-            text = "대기실 안내방송"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
+            text = "성열 매니저"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(small("버전 ${BuildConfig.VERSION_NAME}"))
         col.addView(action("업데이트 확인") { Updater.check(this, silent = false) }, lp(top = 8f, h = 44f))
@@ -216,6 +216,33 @@ class MainActivity : Activity() {
         col.addView(label("완료 문자 문구"))
         col.addView(edit(prefs.smsTemplate) { prefs.smsTemplate = it })
         col.addView(small("{차번호} 자리에 차번호가 들어갑니다. 문구는 휴대폰 앱의 것이 쓰입니다."))
+
+        section("정비 사진 문자 (카호스 로그인)")
+        col.addView(small("휴대폰 카호스 앱에서 사진을 찍어 등록한 뒤, 플로팅 창의 '📷 정비 사진 문자'를 누르면 그 차량의 정비 사진을 고객에게 사진 문자로 보냅니다. 차번호·계기판 사진은 보내지 않습니다.\n카호스 앱의 로그인은 다른 앱이 쓸 수 없어서, 여기에 카호스 아이디·비밀번호를 한 번 넣어 주세요. 이 휴대폰 안에만 저장됩니다."))
+        col.addView(label("카호스 아이디"))
+        val chUser = field(prefs.carhosUser, "아이디") { }
+        col.addView(chUser)
+        col.addView(label("카호스 비밀번호"))
+        val chPass = field("", if (prefs.carhosPass.isNotBlank()) "저장됨 (바꿀 때만 입력)" else "비밀번호") { }.apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        col.addView(chPass)
+        val chState = small(if (Carhos.loggedIn(this)) "✓ 카호스 로그인됨 (${prefs.carhosUser})" else "아직 로그인하지 않았습니다.")
+        col.addView(action("카호스 로그인") {
+            val u = chUser.text.toString().trim()
+            val pw = chPass.text.toString().ifBlank { prefs.carhosPass }
+            if (u.isEmpty() || pw.isEmpty()) { chState.text = "아이디와 비밀번호를 입력하세요."; return@action }
+            chState.text = "로그인 중…"
+            Thread {
+                val msg = try { Carhos.login(this, u, pw); "✓ 카호스 로그인됨 ($u)" }
+                    catch (e: Carhos.LoginError) { "✕ ${e.message}" }
+                    catch (e: Exception) { "✕ 카호스에 연결하지 못했습니다. (${e.message})" }
+                runOnUiThread { chState.text = msg; if (msg.startsWith("✓")) chPass.setText("") }
+            }.start()
+        }, lp(top = 8f, h = 44f))
+        col.addView(chState)
+        col.addView(label("사진 문자 문구"))
+        col.addView(edit(prefs.photoTemplate) { prefs.photoTemplate = it })
 
         section("최근 방송")
         logView = small(Status.last.ifEmpty { "아직 방송한 기록이 없습니다." })

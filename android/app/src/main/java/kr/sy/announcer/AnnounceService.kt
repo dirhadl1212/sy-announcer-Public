@@ -72,7 +72,7 @@ class AnnounceService : Service() {
         )
         val n = Notification.Builder(this, CH)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-            .setContentTitle("대기실 안내방송 대기 중")
+            .setContentTitle("성열 매니저 실행 중")
             .setContentText("PC와 태블릿의 방송을 블루투스 스피커로 내보냅니다")
             .setContentIntent(open)
             .setOngoing(true)

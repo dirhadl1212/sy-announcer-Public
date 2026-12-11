@@ -34,7 +34,10 @@
                 <action android:name="kr.sy.announcer.caller.SMS" />
                 <action android:name="kr.sy.announcer.caller.SAVE" />
                 <action android:name="kr.sy.announcer.caller.LOOKUP" />
+                <action android:name="kr.sy.announcer.caller.MMS" />
             </intent-filter>
         </receiver>
+
+        <receiver android:name=".MmsSentReceiver" android:exported="false" />
     </application>
 </manifest>

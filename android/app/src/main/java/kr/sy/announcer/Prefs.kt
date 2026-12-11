@@ -9,6 +9,7 @@ class Prefs(ctx: Context) {
     companion object {
         const val PORT = 8765
         const val DEF_DONE = "{차번호} 차량 고객님, 차량 정비가 완료되었습니다. 카운터로 와 주시기 바랍니다."
+        const val DEF_PHOTO = "[성열카센터] 고객님의 {차번호} 차량 정비 사진입니다. 감사합니다."
         const val DEF_SMS = "[성열카센터] 고객님의 {차번호} 차량 정비가 완료되었습니다. 감사합니다."
         const val DEF_CHECK = "{차번호} 차량 고객님, 점검 결과를 안내해 드리겠습니다. 작업장으로 와 주시기 바랍니다."
     }
@@ -95,6 +96,28 @@ class Prefs(ctx: Context) {
     var phoneSeen: Long
         get() = sp.getLong("phSeen", 0L)
         set(v) = sp.edit().putLong("phSeen", v).apply()
+
+    // ───── 카호스 로그인 (사진 문자용, 이 휴대폰 앱 안에만 저장) ─────
+    var carhosUser: String
+        get() = sp.getString("chUser", "") ?: ""
+        set(v) = sp.edit().putString("chUser", v).apply()
+    var carhosPass: String
+        get() = sp.getString("chPass", "") ?: ""
+        set(v) = sp.edit().putString("chPass", v).apply()
+    var carhosAccess: String
+        get() = sp.getString("chAcc", "") ?: ""
+        set(v) = sp.edit().putString("chAcc", v).apply()
+    var carhosRefresh: String
+        get() = sp.getString("chRef", "") ?: ""
+        set(v) = sp.edit().putString("chRef", v).apply()
+    var carhosShop: Long
+        get() = sp.getLong("chShop", 0L)
+        set(v) = sp.edit().putLong("chShop", v).apply()
+
+    /** 정비 사진 문자 문구 */
+    var photoTemplate: String
+        get() = sp.getString("photoTpl", DEF_PHOTO) ?: DEF_PHOTO
+        set(v) = sp.edit().putString("photoTpl", v).apply()
 
     var lastUpdateCheck: Long
         get() = sp.getLong("luc", 0L)

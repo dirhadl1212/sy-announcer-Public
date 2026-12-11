@@ -47,7 +47,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         clipToOutline = true
     }
     private val title = TextView(svc).apply {
-        text = "대기실 안내방송"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
+        text = "성열 매니저"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
     private val minBtn = TextView(svc).apply {
@@ -80,6 +80,10 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
     private val doneBtn = bigButton("정비 완료 호출", Color.parseColor("#1F7A4D"))
     private val checkBtn = bigButton("작업장 호출 (점검 안내)", Color.parseColor("#B35C00"))
+    // 사진 문자는 휴대폰에서만 (카호스 로그인·문자 발송이 휴대폰에 있음)
+    private val photoBtn = bigButton("📷 정비 사진 문자", Color.parseColor("#1F5FA8")).apply {
+        visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
+    }
     private val stopBtn = Button(svc).apply {
         text = "방송 멈추기"; textSize = 14f; setTextColor(Color.parseColor("#B3261E")); isAllCaps = false; stateListAnimator = null
         background = round(Color.WHITE, 9f, 2, Color.parseColor("#B3261E"))
@@ -99,6 +103,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
     private val callBtn = smallButton("📞 전화", Color.parseColor("#1F5FA8"))
     private val smsBtn = smallButton("완료 문자", Color.parseColor("#5B6773"))
+
     private val phoneRow = LinearLayout(svc).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(10f), dp(6f), dp(6f), dp(6f))
@@ -113,7 +118,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
         addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
-        addView(doneBtn); addView(checkBtn); addView(stopBtn); addView(logView)
+        addView(doneBtn); addView(checkBtn); addView(photoBtn); addView(stopBtn); addView(logView)
     }
 
     private var attached = false
@@ -139,6 +144,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         checkBtn.setOnClickListener { svc.announce("check") }
         callBtn.setOnClickListener { svc.callCustomer() }
         smsBtn.setOnClickListener { svc.smsCustomer() }
+        photoBtn.setOnClickListener { svc.photoCustomer() }
         stopBtn.setOnClickListener { Announcer.get(svc).stop() }
         autoBtn.setOnClickListener { svc.backToAuto() }
         minBtn.setOnClickListener {
@@ -157,7 +163,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     private fun updateTitle() {
         val p = currentPlate
-        title.text = if (prefs.overlayMin && p != null) "안내방송  ${Plates.pretty(p)}" else "대기실 안내방송"
+        title.text = if (prefs.overlayMin && p != null) "${Plates.pretty(p)}" else "성열 매니저"
     }
 
     private fun bindDrag() {
