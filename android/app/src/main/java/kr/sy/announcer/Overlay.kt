@@ -47,7 +47,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         clipToOutline = true
     }
     private val title = TextView(svc).apply {
-        text = "성열 매니저"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
+        text = "성열카 매니저"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
     private val minBtn = TextView(svc).apply {
@@ -163,7 +163,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     private fun updateTitle() {
         val p = currentPlate
-        title.text = if (prefs.overlayMin && p != null) "${Plates.pretty(p)}" else "성열 매니저"
+        title.text = if (prefs.overlayMin && p != null) "${Plates.pretty(p)}" else "성열카 매니저"
     }
 
     private fun bindDrag() {

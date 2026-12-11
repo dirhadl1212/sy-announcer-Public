@@ -27,7 +27,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#F6F7F4"))
         }
         col.addView(TextView(this).apply {
-            text = "성열 매니저 도우미"; textSize = 22f; setTextColor(Color.parseColor("#1D2733")); setTypeface(typeface, Typeface.BOLD)
+            text = "성열카 매니저 도우미"; textSize = 22f; setTextColor(Color.parseColor("#1D2733")); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(TextView(this).apply {
             text = "안내방송 앱의 📞 전화·완료 문자 버튼(휴대폰·태블릿·PC)을 누르면 이 휴대폰에서 바로 전화를 걸고 문자를 보냅니다.\n카호스 화면에 번호가 없으면 휴대폰 연락처에서 차번호(예: 83머4472)가 들어간 이름을 찾아 겁니다.\n카호스에서 차량을 열면 고객 번호를 연락처(구글 계정)에 차번호 이름으로 자동 저장합니다. 이미 있는 번호는 건드리지 않습니다.\n권한만 허용해 두면, 이 앱은 따로 열 필요가 없습니다."

@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** 사진 문자 발송 결과를 받아 안내방송(성열 매니저) 앱에 알려 줌 */
+/** 사진 문자 발송 결과를 받아 안내방송(성열카 매니저) 앱에 알려 줌 */
 class MmsSentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         report(context, resultCode == Activity.RESULT_OK,

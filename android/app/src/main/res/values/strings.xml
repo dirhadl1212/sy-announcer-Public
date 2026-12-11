@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">성열 매니저</string>
-    <string name="acc_label">성열 매니저 (차번호 인식)</string>
+    <string name="app_name">성열카 매니저</string>
+    <string name="acc_label">성열카 매니저 (차번호 인식)</string>
     <string name="acc_desc">카호스 앱 화면에서 선택한 차량 번호를 읽어, 그 위에 안내방송 버튼 창을 띄웁니다. 화면 내용은 차번호를 찾는 데만 쓰고 어디에도 저장하거나 보내지 않습니다.</string>
 </resources>

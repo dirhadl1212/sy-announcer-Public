@@ -116,7 +116,7 @@ object Carhos {
     /** 열쇠가 만료되면 새로 받고, 그것도 안 되면 저장된 아이디로 다시 로그인 */
     private fun authed(ctx: Context, path: String): String {
         val p = Prefs(ctx)
-        if (!loggedIn(ctx)) throw LoginError("성열 매니저 앱 설정에서 카호스 로그인을 먼저 해 주세요.")
+        if (!loggedIn(ctx)) throw LoginError("성열카 매니저 앱 설정에서 카호스 로그인을 먼저 해 주세요.")
         var (code, text) = http("GET", path, token = p.carhosAccess)
         if (code == 401 || code == 403) {
             var ok = false

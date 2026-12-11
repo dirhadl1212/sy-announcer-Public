@@ -37,7 +37,7 @@ object PhotoMms {
     fun send(ctx: Context, plate: String, screenPhone: String?) {
         if (busy) { Status.post("사진 문자를 보내는 중입니다. 잠시만 기다려 주세요.", false); return }
         if (!Contact.helperInstalled(ctx) || Contact.helperOutdated(ctx)) {
-            Status.post("사진 문자를 보내려면 '성열 매니저 도우미'를 설치(업데이트)하세요.", false); return
+            Status.post("사진 문자를 보내려면 '성열카 매니저 도우미'를 설치(업데이트)하세요.", false); return
         }
         busy = true
         val app = ctx.applicationContext

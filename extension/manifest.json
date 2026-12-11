@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "성열 매니저",
+  "name": "성열카 매니저",
   "version": "1.3.0",
   "description": "입고 프로그램 화면에서 선택한 차량 번호를 읽어 대기실로 안내방송을 내보냅니다.",
   "permissions": [

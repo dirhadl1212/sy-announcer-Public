@@ -274,7 +274,7 @@
   const HTML = `
   <div class="w" data-w>
     <div class="hd" data-drag>
-      <span class="ttl" data-ttl>성열 매니저</span>
+      <span class="ttl" data-ttl>성열카 매니저</span>
       <button class="ic" data-act="min" title="접기/펼치기" aria-label="접기/펼치기">–</button>
       <button class="ic" data-act="cfg" title="설정" aria-label="설정">⚙</button>
       <button class="ic" data-act="close" title="이 사이트에서 끄기" aria-label="닫기">×</button>
@@ -712,7 +712,7 @@
       }
       lastShown = p;
     }
-    $.ttl.textContent = $.w.classList.contains('min') && p ? `${pretty(p)}` : '성열 매니저';
+    $.ttl.textContent = $.w.classList.contains('min') && p ? `${pretty(p)}` : '성열카 매니저';
 
     if (manualPlate) {
       $.src.innerHTML = '직접 고른 번호입니다.<button data-act="auto">자동 인식으로</button>';

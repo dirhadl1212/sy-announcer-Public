@@ -93,7 +93,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F6F7F4")); addView(col) }
 
         col.addView(TextView(this).apply {
-            text = "성열 매니저"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
+            text = "성열카 매니저"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(small("버전 ${BuildConfig.VERSION_NAME}"))
         col.addView(action("업데이트 확인") { Updater.check(this, silent = false) }, lp(top = 8f, h = 44f))
