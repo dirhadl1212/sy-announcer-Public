@@ -18,15 +18,24 @@ jobs:
           echo "VERSION_NAME=2.${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
           echo "EXT_VERSION=2.${GITHUB_RUN_NUMBER}.0" >> $GITHUB_ENV
       # 태블릿·휴대폰 앱(android/)이 안 바뀌었으면 지난 APK를 그대로 씀 → 기기에 쓸데없는 업데이트가 안 감
+      # 도우미(android/caller)만 바뀌었으면 도우미만 새로 만들고 안내방송 앱은 지난 것을 그대로 씀
+      #  → 안내방송 앱 업데이트 알림이 안 가서 차번호 자동인식(접근성)이 꺼지지 않음
       - name: 안드로이드 앱 바뀌었는지
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TREE=$(git rev-parse HEAD:android)
+          APPTREE=$(git ls-tree HEAD android/ | grep -v $'\tandroid/caller$' | sha1sum | cut -c1-40)
           echo "$TREE" > android-tree.txt
+          echo "$APPTREE" > app-tree.txt
           PREV=$(gh release download --pattern android-tree.txt --output - 2>/dev/null || true)
+          PREVAPP=$(gh release download --pattern app-tree.txt --output - 2>/dev/null || true)
+          # app-tree.txt가 없던 마지막 릴리스(v20056) 기준값
+          if [ -z "$PREVAPP" ] && [ "$PREV" = "e54d86d7ab952e5d921eab5d0b60009bac283917" ]; then PREVAPP=a087c777991ab459bd8785b4684eedd91254166a; fi
           if [ -n "$PREV" ] && [ "$PREV" = "$TREE" ] && gh release download --pattern sy-announcer.apk --pattern sy-caller.apk --pattern sy-reader.apk --pattern android-code.txt; then
             echo "ANDROID_SAME=1" >> $GITHUB_ENV
+          elif [ -n "$PREVAPP" ] && [ "$PREVAPP" = "$APPTREE" ] && gh release download --pattern sy-announcer.apk --pattern sy-reader.apk --pattern android-code.txt; then
+            echo "CALLER_ONLY=1" >> $GITHUB_ENV
           else
             echo "$VERSION_CODE" > android-code.txt
           fi
@@ -40,10 +49,14 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ../sy-announcer.apk
+          if [ "$CALLER_ONLY" = "1" ]; then
+            ./gradlew --no-daemon :caller:assembleRelease
+          else
+            ./gradlew --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../sy-announcer.apk
+            cp reader/build/outputs/apk/release/reader-release.apk ../sy-reader.apk
+          fi
           cp caller/build/outputs/apk/release/caller-release.apk ../sy-caller.apk
-          cp reader/build/outputs/apk/release/reader-release.apk ../sy-reader.apk
       - name: PC 확장
         run: |
           mkdir -p dist/sy-announcer-pc
@@ -56,5 +69,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES="$(git log -1 --pretty=%B)"
-          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk sy-reader.apk android-code.txt android-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
+          gh release create "v${VERSION_CODE}" sy-announcer.apk sy-caller.apk sy-reader.apk android-code.txt android-tree.txt app-tree.txt sy-announcer-pc.zip sy-announcer-pc-setup.zip \
             --title "성열카 매니저 ${VERSION_NAME}" --notes "$NOTES" --latest

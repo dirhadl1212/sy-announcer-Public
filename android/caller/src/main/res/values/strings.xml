@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">성열카 매니저 도우미</string>
+    <string name="missed_widget_name">못 받은 손님</string>
+    <string name="missed_widget_desc">바빠서 못 받은 손님을 한 번에 기록</string>
 </resources>

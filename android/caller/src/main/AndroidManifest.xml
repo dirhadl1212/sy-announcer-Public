@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- 같은 서명의 안내방송 앱만 전화 요청을 보낼 수 있음 -->
     <permission android:name="kr.sy.announcer.permission.CALL" android:protectionLevel="signature" />
@@ -39,5 +40,33 @@
         </receiver>
 
         <receiver android:name=".MmsSentReceiver" android:exported="false" />
+
+        <!-- 못 받은 손님: 홈 화면 위젯 -->
+        <receiver
+            android:name=".MissedWidget"
+            android:exported="true"
+            android:label="@string/missed_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/missed_widget_info" />
+        </receiver>
+
+        <!-- 못 받은 손님: 상단바 빠른 설정 버튼 -->
+        <service
+            android:name=".MissedTile"
+            android:exported="true"
+            android:icon="@drawable/ic_missed"
+            android:label="못 받은 손님 +1"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
