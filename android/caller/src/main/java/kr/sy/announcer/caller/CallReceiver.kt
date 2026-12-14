@@ -18,6 +18,17 @@ class CallReceiver : BroadcastReceiver() {
         if (intent.action == "kr.sy.announcer.caller.MMS") return sendMms(context, intent)
         if (intent.action == "kr.sy.announcer.caller.SAVE") return saveContact(context, intent)
         if (intent.action == "kr.sy.announcer.caller.LOOKUP") return lookup(context, intent)
+        if (intent.action == "kr.sy.announcer.caller.MISSED") {
+            // 플로팅 창의 '못 받은 손님 +1' → 여기 저장하고 오늘 개수를 안내방송 앱에 알려 줌
+            MissedLog.add(context)
+            context.sendBroadcast(
+                Intent("kr.sy.announcer.MISSED_COUNT").setPackage("kr.sy.announcer")
+                    .putExtra("today", MissedLog.today(context))
+                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+                "kr.sy.announcer.permission.CALL"
+            )
+            return
+        }
         val sms = intent.action == "kr.sy.announcer.caller.SMS"
         val plate = intent.getStringExtra("plate").orEmpty().replace(" ", "")
         var phone = intent.getStringExtra("phone")?.filter(Char::isDigit).orEmpty()

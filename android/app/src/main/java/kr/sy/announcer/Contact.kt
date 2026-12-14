@@ -33,6 +33,7 @@ object Contact {
     private const val HELPER_SMS = "kr.sy.announcer.caller.SMS"
     private const val HELPER_SAVE = "kr.sy.announcer.caller.SAVE"
     private const val HELPER_LOOKUP = "kr.sy.announcer.caller.LOOKUP"
+    private const val HELPER_MISSED = "kr.sy.announcer.caller.MISSED"
     private val recentSms = HashMap<String, Long>()
 
     /** 이 기기가 전화를 걸 수 있는 휴대폰인지 */
@@ -51,7 +52,7 @@ object Contact {
     } catch (_: Exception) { false }
 
     /** 도우미 최신 번호 (caller/build.gradle.kts의 versionCode와 같게). 도우미가 실제로 바뀔 때만 올림 */
-    const val HELPER_VERSION = 30001L
+    const val HELPER_VERSION = 30003L
 
     private fun dialIntent(phone: String): Intent =
         Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -89,6 +90,37 @@ object Contact {
         }
         if (dialsHere(ctx)) { saveHere(ctx, plate, phone, info); return }
         send(ctx, "save", plate, phone, info, quiet = true)
+    }
+
+    // ───────── 못 받은 손님 +1 (차번호와 상관없이 개수만, 기록은 휴대폰 도우미에 저장) ─────────
+
+    fun missed(ctx: Context) {
+        if (dialsHere(ctx)) { missedHere(ctx); return }
+        send(ctx, "missed", null, "", "")
+    }
+
+    private fun missedHere(ctx: Context) {
+        if (!helperInstalled(ctx) || helperOutdated(ctx)) {
+            say(ctx, "못 받은 손님 기록은 휴대폰 '성열카 매니저 도우미'를 새 버전으로 업데이트해야 저장됩니다.")
+            return
+        }
+        ctx.sendBroadcast(
+            Intent(HELPER_MISSED).setPackage(HELPER_PKG).addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
+            "kr.sy.announcer.permission.CALL"
+        )
+    }
+
+    /** 도우미가 저장하고 오늘 개수를 알려 줌 → 휴대폰·태블릿·PC 창에 표시 */
+    fun onMissed(ctx: Context, today: Int) {
+        val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
+        say(ctx, "$t  못 받은 손님 기록 ✓ 오늘 ${today}대")
+    }
+
+    /** 이 기기 창에 표시 + (휴대폰이면) 태블릿·PC 창에도 */
+    private fun say(ctx: Context, msg: String) {
+        val p = Prefs(ctx)
+        if (p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)) Status.post(msg, false)
+        relayStatus(ctx, msg)
     }
 
     // ───────── 화면에 번호가 없는 차량: 휴대폰 연락처에서 찾아 표시 ─────────
@@ -276,6 +308,7 @@ object Contact {
     private fun result(action: String, status: Int) = when (status) {
         200 -> when (action) {
             "call" -> "휴대폰에서 전화를 겁니다."
+            "missed" -> "못 받은 손님 기록을 휴대폰으로 보냈습니다."
             "photo" -> "휴대폰에서 정비 사진 문자를 보냅니다. (결과는 휴대폰 성열카 매니저에 표시)"
             else -> "휴대폰에서 완료 문자를 보냅니다."
         }
@@ -337,6 +370,7 @@ object Contact {
             "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
             "status" -> Status.post(info, false)
             "alert" -> Guard.notifyHere(ctx, info)
+            "missed" -> missedHere(ctx)
         }
     }
 

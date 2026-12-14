@@ -16,6 +16,10 @@ class FoundReceiver : BroadcastReceiver() {
                 intent.getIntExtra("part", 1), intent.getIntExtra("total", 1), intent.getIntExtra("code", 0))
             return
         }
+        if (intent.action == "kr.sy.announcer.MISSED_COUNT") {
+            Contact.onMissed(context.applicationContext, intent.getIntExtra("today", 0))
+            return
+        }
         val plate = Plates.normalize(intent.getStringExtra("plate").orEmpty())
         val phone = intent.getStringExtra("phone").orEmpty().filter(Char::isDigit)
         if (!Plates.isPlate(plate)) return

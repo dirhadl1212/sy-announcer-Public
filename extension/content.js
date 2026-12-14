@@ -248,6 +248,7 @@
   .go{background:#1f7a4d}.go:hover{background:#18653f}
   .warn{background:#b35c00}.warn:hover{background:#984e00}
   .stop{background:#fff;color:#b3261e;border:1.5px solid #b3261e}
+  .miss{background:#fff;color:#d9480f;border:1.5px solid #d9480f;padding:9px 10px;font-size:14px}.miss:hover{background:#fff4ee}
   .busy{opacity:.45;pointer-events:none}
   .ic:focus-visible,.btn:focus-visible,.chip:focus-visible,.sbtn:focus-visible,.src button:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
   .log{font-size:12px;color:var(--sub);margin-top:10px;min-height:16px}
@@ -291,6 +292,7 @@
       </div>
       <button class="btn go" data-act="done">정비 완료 호출</button>
       <button class="btn warn" data-act="check">작업장 호출 (점검 안내)</button>
+      <button class="btn miss" data-act="missed">못 받은 손님 +1</button>
       <button class="btn stop" data-act="stop" hidden>방송 멈추기</button>
       <div class="log" data-log></div>
     </div>
@@ -785,7 +787,7 @@
         if (!String(settings.tabletHost || '').trim()) { await sleep(10000); continue; }
         const r = await chrome.runtime.sendMessage({ type: 'pcpoll', host: settings.tabletHost, code: settings.tabletCode });
         // 휴대폰에서 온 진행 소식 (사진 문자 등) → 창에 표시
-        for (const j of (r && r.jobs) || []) if (j.action === 'status' && j.msg && hostEl) setLog(j.msg, /안 됐|없|못/.test(j.msg));
+        for (const j of (r && r.jobs) || []) if (j.action === 'status' && j.msg && hostEl) setLog(j.msg, /안 됐|없|못/.test(j.msg) && !j.msg.includes('✓'));
         if (!r || r.skip) await sleep(20000);
         else if (!r.jobs || !r.jobs.length) await sleep(300);
       } catch (e) {
@@ -1056,6 +1058,18 @@
           if (r && r.ok) setLog(act === 'call' ? `${who} 휴대폰에서 전화를 겁니다.`
             : act === 'photo' ? `${nowTime()}  ${pretty(plate)} 정비 사진 문자를 휴대폰에서 보냅니다. (차번호·계기판 사진 제외)`
             : `${nowTime()}  ${who} 완료 문자 보냄`);
+          else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
+          else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
+        });
+      } else if (act === 'missed') {
+        // 차번호와 상관없이 개수만 셈 → 태블릿 → 휴대폰 도우미에 저장 (오늘 개수는 휴대폰이 알려 줌)
+        if (!String(settings.tabletHost || '').trim()) {
+          $.cfg.hidden = false;
+          return setLog(TABLET_ERR.nohost, true);
+        }
+        setLog('못 받은 손님 기록 보내는 중…');
+        remote('missed').then((r) => {
+          if (r && r.ok) setLog(`${nowTime()}  못 받은 손님 기록을 휴대폰으로 보냈습니다.`);
           else if (r && r.reason === 'nophone') setLog('태블릿에 연결된 휴대폰이 없습니다. 휴대폰 앱을 켜 두세요.', true);
           else setLog(TABLET_ERR[r && r.reason] || TABLET_ERR.error, true);
         });

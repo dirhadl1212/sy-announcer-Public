@@ -173,6 +173,12 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         val st = Contact.handle(ctx, path.removePrefix("/"), plate, phone, info)
                         respond(sock, st, JSONObject().put("ok", st == 200))
                     }
+                    "/missed" -> {
+                        // 못 받은 손님 +1 (PC·태블릿에서 누름) → 휴대폰 도우미에 저장
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val st = Contact.handle(ctx, "missed", null, "", "")
+                        respond(sock, st, JSONObject().put("ok", st == 200))
+                    }
                     "/pcinbox" -> {
                         // PC 확장이 '할 일 있어?' 하고 물어봄 (카호스 목록 새로 받기)
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))

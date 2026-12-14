@@ -36,6 +36,7 @@
                 <action android:name="kr.sy.announcer.caller.SAVE" />
                 <action android:name="kr.sy.announcer.caller.LOOKUP" />
                 <action android:name="kr.sy.announcer.caller.MMS" />
+                <action android:name="kr.sy.announcer.caller.MISSED" />
             </intent-filter>
         </receiver>
 
