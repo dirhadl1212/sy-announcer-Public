@@ -78,6 +78,21 @@ object PhotoMms {
     } catch (_: Exception) { null }
 
     private fun run(ctx: Context, plate: String, screenPhone: String?, info: String) {
+        // 1순위: 성열카 매니저로 직접 찍은 정비 사진 (카호스 필요 없음)
+        val local = LocalPhotos.list(ctx, plate)
+        if (local.isNotEmpty()) {
+            val mobile = try { org.json.JSONObject(info).optString("mobile").filter(Char::isDigit) } catch (_: Exception) { "" }
+            val phone = mobile.takeIf { Phones.isPhone(it) }
+                ?: screenPhone?.filter(Char::isDigit)?.takeIf { Phones.isPhone(it) }
+                ?: Contact.lookupBlocking(ctx, plate, "")?.phone?.takeIf { Phones.isPhone(it) }
+                ?: return say("${Plates.pretty(plate)} 고객 휴대폰 번호를 찾지 못했습니다. 카호스에서 이 차를 열어 두고 다시 누르세요.", false)
+            say("${Plates.pretty(plate)} 찍은 정비 사진 ${local.size}장 준비 중…", true)
+            val perPhoto = minOf(300_000, maxMessageSize(ctx) - 30_000)
+            mmsDir(ctx).listFiles()?.forEach { it.delete() }
+            val jpgs = local.mapNotNull { f -> try { shrink(f.readBytes(), perPhoto) } catch (_: Exception) { null } }
+            if (jpgs.isEmpty()) return say("찍은 사진을 읽지 못했습니다.", false)
+            return sendJpgs(ctx, plate, plate, phone, jpgs, local)
+        }
         // 태블릿이 PC에서 목록을 못 받아 온 이유가 있으면 그대로 보여 줌
         try {
             val err = org.json.JSONObject(info).optString("error")
@@ -104,9 +119,14 @@ object PhotoMms {
             jpgs.add(shrink(raw, perPhoto) ?: continue)
         }
         if (jpgs.isEmpty()) return say("정비 사진을 받지 못했습니다. 인터넷 연결을 확인하세요.", false)
+        sendJpgs(ctx, plate, order.plate.ifBlank { plate }, phone, jpgs, emptyList())
+    }
 
+    private fun sendJpgs(ctx: Context, plate: String, shownPlate: String, phone: String, jpgs: List<ByteArray>, local: List<File>) {
+        val limit = maxMessageSize(ctx)
+        val dir = mmsDir(ctx)
         // 문자 한 통에 들어가는 만큼씩 나눠 보냄 (첫 통에만 문구)
-        val text = Prefs(ctx).photoTemplate.replace("{차번호}", Plates.pretty(order.plate.ifBlank { plate })).trim()
+        val text = Prefs(ctx).photoTemplate.replace("{차번호}", Plates.pretty(shownPlate)).trim()
         val groups = ArrayList<List<ByteArray>>()
         var cur = ArrayList<ByteArray>(); var size = text.length * 3
         for (j in jpgs) {
@@ -130,7 +150,7 @@ object PhotoMms {
             groupParts.add(parts)
         }
         val fb = Fallback(plate, phone, text, allImages, stamp, groupParts,
-            IntArray(groupParts.size), BooleanArray(groupParts.size))
+            IntArray(groupParts.size), BooleanArray(groupParts.size), local = local)
         lastFallback = fb
         finished = false
         say("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
@@ -189,7 +209,8 @@ object PhotoMms {
     private class Fallback(
         val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long,
         val groupParts: List<List<MmsPdu.Part>>, val attempt: IntArray, val sent: BooleanArray,
-        val accepted: BooleanArray = BooleanArray(groupParts.size)
+        val accepted: BooleanArray = BooleanArray(groupParts.size),
+        val local: List<File> = emptyList()
     )
     @Volatile private var lastFallback: Fallback? = null
     @Volatile private var finished = false
@@ -212,6 +233,7 @@ object PhotoMms {
                 finished = true
                 val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
                 say("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, 사진 ${fb.images.size}장)", false)
+                fb.local.forEach { it.delete() } // 보낸 사진은 비움 (다음에 또 안 나가게)
             }
             return
         }
@@ -270,13 +292,24 @@ object PhotoMms {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
         if (o.outWidth <= 0) return null
+        val deg = try {
+            when (android.media.ExifInterface(java.io.ByteArrayInputStream(raw))
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (_: Exception) { 0f }
         var target = 1280
         while (true) {
             var sample = 1
             while (max(o.outWidth, o.outHeight) / (sample * 2) >= target) sample *= 2
             val bm = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
             val scale = target.toFloat() / max(bm.width, bm.height)
-            val sb = if (scale < 1f) Bitmap.createScaledBitmap(bm, (bm.width * scale).toInt(), (bm.height * scale).toInt(), true) else bm
+            val sc = if (scale < 1f) Bitmap.createScaledBitmap(bm, (bm.width * scale).toInt(), (bm.height * scale).toInt(), true) else bm
+            // 휴대폰 사진은 '돌려서 보기' 정보만 붙어 있으므로 실제로 돌려서 보냄 (문자에서 눕지 않게)
+            val sb = if (deg != 0f) Bitmap.createBitmap(sc, 0, 0, sc.width, sc.height, android.graphics.Matrix().apply { postRotate(deg) }, true) else sc
             for (q in intArrayOf(80, 70, 60, 50)) {
                 val out = ByteArrayOutputStream()
                 sb.compress(Bitmap.CompressFormat.JPEG, q, out)

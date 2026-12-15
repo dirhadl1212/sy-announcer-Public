@@ -290,6 +290,10 @@ object Contact {
 
     /** 정비 사진 문자: 휴대폰이면 바로, 태블릿·PC 쪽이면 휴대폰으로 넘김 */
     fun photo(ctx: Context, plate: String, phone: String) {
+        // 이 휴대폰으로 직접 찍은 사진이 있고 고객 번호를 알면 바로 보냄 (카호스·태블릿 필요 없음)
+        if (dialsHere(ctx) && LocalPhotos.count(ctx, plate) > 0 && (Phones.isPhone(phone) || !Prefs(ctx).forward)) {
+            PhotoMms.send(ctx, plate, phone.ifBlank { null }, ""); return
+        }
         // 휴대폰에 카호스 로그인이 있으면 바로, 없으면 태블릿(PC 카호스 화면에서 받은 사진 목록 보관)을 거쳐서
         if (dialsHere(ctx) && (Carhos.loggedIn(ctx) || !Prefs(ctx).forward)) {
             if (!Carhos.loggedIn(ctx)) {
