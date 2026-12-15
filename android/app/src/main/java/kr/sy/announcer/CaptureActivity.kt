@@ -106,7 +106,7 @@ class CaptureActivity : ComponentActivity() {
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
         else { toast("카메라 권한을 허용해야 사진을 찍을 수 있습니다"); finish() }
