@@ -60,6 +60,7 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var kmEdit: EditText
     private lateinit var hintView: TextView
     private var capture: ImageCapture? = null
+    private lateinit var reg: Button
     private var camera: Camera? = null
     private lateinit var zoomBar: SeekBar
     private var busy = false
@@ -92,7 +93,7 @@ class CaptureActivity : ComponentActivity() {
         top.addView(repairView)
         hintView = TextView(this).apply {
             setTextColor(Color.parseColor("#FFE08A")); textSize = 13f; setPadding(0, dp(4f), 0, dp(2f))
-            text = "정비 사진은 그냥 찍으면 됩니다.\n입고 차는 번호판·계기판·전화번호를 찍으면 카호스에 자동 입고 등록됩니다."
+            text = "정비 사진은 그냥 찍으면 됩니다.\n입고: 번호판·계기판·전화번호를 순서 상관없이 찍고 '카호스 등록하기'. 번호판 없이 찍으면 플로팅 창의 차에 추가됩니다."
         }
         top.addView(hintView)
 
@@ -101,7 +102,7 @@ class CaptureActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             setPadding(dp(10f), dp(6f), dp(10f), dp(6f)); background = round(Color.parseColor("#33FFFFFF"), 8f)
         }
-        intakeBox.addView(TextView(this).apply { text = "🚗 입고 정보 (틀리면 눌러서 고치기)"; setTextColor(Color.WHITE); textSize = 13f })
+        intakeBox.addView(TextView(this).apply { text = "🚗 입고 정보 — 다 찍은 뒤 아래 버튼을 누르세요 (틀리면 눌러서 고치기)"; setTextColor(Color.WHITE); textSize = 13f })
         plateEdit = field("차번호", InputType.TYPE_CLASS_TEXT)
         phoneEdit = field("고객 전화번호", InputType.TYPE_CLASS_PHONE)
         kmEdit = field("주행거리 (km)", InputType.TYPE_CLASS_NUMBER)
@@ -115,8 +116,8 @@ class CaptureActivity : ComponentActivity() {
             if (label == "주행거리") row.addView(TextView(this).apply { text = "km"; setTextColor(Color.WHITE); textSize = 15f })
             intakeBox.addView(row)
         }
-        val reg = Button(this).apply {
-            text = "지금 카호스 입고 등록"; textSize = 15f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
+        reg = Button(this).apply {
+            text = "카호스 등록하기"; textSize = 15f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
             setTypeface(typeface, Typeface.BOLD); background = round(Color.parseColor("#5F3DC4"), 10f)
             setOnClickListener { registerIntake() }
         }
@@ -263,7 +264,7 @@ class CaptureActivity : ComponentActivity() {
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
             hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}"
-            maybeAutoIntake(phone != null && plate == null)
+            regLabel()
         } else {
             // 정비 사진: 플로팅 창의 차에 저장
             val p = repairPlate()
@@ -298,19 +299,6 @@ class CaptureActivity : ComponentActivity() {
     }
 
     /** 차번호·전화번호·주행거리가 다 모이면 바로 카호스 입고 등록 */
-    private fun maybeAutoIntake(phoneOnly: Boolean) {
-        val p = Plates.normalize(plateEdit.text.toString())
-        val ph = phoneEdit.text.toString().filter(Char::isDigit)
-        val km = kmEdit.text.toString().filter(Char::isDigit)
-        if (started) return
-        // 이미 입고한 차(플로팅 창)에 전화번호가 비어 있으면: 전화번호만 찍어도 바로 그 차에 채움
-        val floating = repairPlate()
-        val floatingPhone = try { PlateService.get(this).currentPhone } catch (_: Exception) { null }
-        if (phoneOnly && p.isEmpty() && floating != null && floatingPhone.isNullOrEmpty() && Phones.isPhone(ph)) {
-            return registerIntake()
-        }
-        if (Plates.isPlate(p) && Phones.isPhone(ph) && km.isNotEmpty()) registerIntake()
-    }
 
     /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
     private fun odometer(text: String): String? {
@@ -322,6 +310,14 @@ class CaptureActivity : ComponentActivity() {
         return Regex("(?<![\\d.:])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d)").findAll(text)
             .map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
             .filter { it in 1000..2_000_000 }.maxOrNull()?.toString()
+    }
+
+    /** 버튼에 무엇을 할지 보여 줌: 플로팅 창 차에 추가 / 새 차 입고 */
+    private fun regLabel() {
+        val typed = Plates.normalize(plateEdit.text.toString())
+        val floating = repairPlate()
+        reg.text = if (floating != null && (typed.isEmpty() || typed == floating)) "${Plates.pretty(floating)} 에 추가 등록"
+            else if (Plates.isPlate(typed)) "${Plates.pretty(typed)} 새 차 입고 등록" else "카호스 등록하기"
     }
 
     private fun registerIntake() {
