@@ -18,7 +18,7 @@ object AccessKeeper {
     private const val CH = "access"
     const val READER_PKG = PlateService.READER_PKG
     /** 차번호 인식 앱 최신 번호 (reader/build.gradle.kts의 versionCode와 같게) */
-    const val READER_VERSION = 12L
+    const val READER_VERSION = 13L
     const val READER_URL = "https://github.com/dirhadl1212/sy-announcer-Public/releases/latest/download/sy-reader.apk"
 
     fun readerInstalled(ctx: Context) = readerCode(ctx) != null

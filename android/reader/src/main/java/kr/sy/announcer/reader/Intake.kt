@@ -30,6 +30,9 @@ class Intake(
 ) {
     companion object { @Volatile var running = false }
 
+    /** 카호스에 이 차 정비 이력이 있는지 (있으면 '기존 고객 정보 수정', 없으면 '새 고객으로 등록') */
+    @Volatile private var hasHistory = false
+
     private class Stop(msg: String) : Exception(msg)
 
     fun start() {
@@ -80,6 +83,7 @@ class Intake(
         }
         val seen = waitNode(2000) { r -> if (hasText(r, "검색 결과가 없어요") || history(r)) r else null }
         val returning = seen != null && !hasText(seen, "검색 결과가 없어요")
+        hasHistory = returning
         say(if (returning) "$plate 재방문 차량 — 새 정비로 등록" else "$plate 신규 차량 — 새로 등록")
         click(reg)
         val detail = waitNode(10000) { r -> dialogs(r); exact(r, "입고완료") ?: exact(r, "고객 등록") }
@@ -114,6 +118,7 @@ class Intake(
 
     /** 이미 입고한 차: 열려 있는 그 차 화면에서 빈칸만 채움 (새 정비 만들지 않음) */
     private fun runUpdate() {
+        hasHistory = true   // 이미 입고한 차 = 이력 있음
         say("$plate 카호스에 정보 추가 중…")
         launch()
         val r = waitNode(5000) { r -> if (hasText(r, plate) && (hasText(r, "고객 정보") || exact(r, "입고완료") != null || exact(r, "고객") != null)) r else null }
@@ -296,8 +301,10 @@ class Intake(
         // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
         if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) setField("이름", name, digits = false)
         if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) throw Stop("이름 칸이 '$name' 로 안 바뀜 (${fieldsSummary()})")
-        say("$plate 신규 고객 '$name' ($pretty) 등록")
-        clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
+        // 새 고객 화면은 '등록', 기존 고객 수정 화면은 '저장' 버튼
+        val btn = if (exact(root(), "등록") != null) "등록" else "저장"
+        say("$plate 고객 '$name' ($pretty) $btn")
+        clickBottom(btn) { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "새 고객으로") && !hasText(r2, "신규 고객으로") }
     }
 
     private fun mileage() {
@@ -317,11 +324,19 @@ class Intake(
         sleep(250)
     }
 
-    /** 중간에 뜨는 물음 처리: 차주 변경은 항상 '기존 고객 정보 수정' */
+    /**
+     * 중간에 뜨는 물음 처리 ('차량 주인이 바뀌었나요?' 등):
+     *  이 차 이력이 있으면 '기존 고객 정보 수정', 이력이 없으면 '새 고객으로 등록'
+     */
     private fun dialogs(r: AccessibilityNodeInfo) {
-        // 차주 변경·같은 번호 고객 물음: 항상 '기존 고객 정보 수정(하기)'
-        all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim()?.startsWith("기존 고객 정보 수정") == true }
-            ?.let { click(it) }
+        val nodes = all(r).filter { !it.isEditable }
+        fun find(p: String) = nodes.firstOrNull { n ->
+            listOfNotNull(n.text, n.contentDescription).any { it.toString().trim().startsWith(p) }
+        }
+        val edit = find("기존 고객 정보 수정") ?: return
+        val asNew = find("새 고객으로 등록") ?: find("신규 고객으로 등록")
+        if (!hasHistory && asNew != null) { say("$plate 이력이 없어 새 고객으로 등록"); click(asNew) }
+        else click(edit)
     }
 
     // ───────── 화면 판별 ─────────
