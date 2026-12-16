@@ -11,7 +11,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.widget.SeekBar
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -19,7 +22,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -55,6 +60,8 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var kmEdit: EditText
     private lateinit var hintView: TextView
     private var capture: ImageCapture? = null
+    private var camera: Camera? = null
+    private lateinit var zoomBar: SeekBar
     private var busy = false
     private var started = false
     private val reader by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
@@ -130,10 +137,49 @@ class CaptureActivity : ComponentActivity() {
             stateListAnimator = null
             setOnClickListener { shoot() }
         }
+        bottom.orientation = LinearLayout.HORIZONTAL
         bottom.addView(undo, LinearLayout.LayoutParams(dp(84f), dp(64f)))
         bottom.addView(shutter, LinearLayout.LayoutParams(dp(84f), dp(84f)).apply { leftMargin = dp(28f); rightMargin = dp(28f) })
         bottom.addView(send, LinearLayout.LayoutParams(dp(84f), dp(64f)))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 줌: 아래 막대를 밀거나, 화면을 두 손가락으로 벌리기/오므리기. 화면을 톡 누르면 그곳에 초점
+        val zoomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18f), dp(6f), dp(18f), dp(6f)); setBackgroundColor(Color.parseColor("#66000000"))
+        }
+        zoomRow.addView(TextView(this).apply { text = "－"; setTextColor(Color.WHITE); textSize = 20f })
+        zoomBar = SeekBar(this).apply {
+            max = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, v: Int, user: Boolean) { if (user) camera?.cameraControl?.setLinearZoom(v / 100f) }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {}
+            })
+        }
+        zoomRow.addView(zoomBar, LinearLayout.LayoutParams(0, dp(40f), 1f))
+        zoomRow.addView(TextView(this).apply { text = "＋"; setTextColor(Color.WHITE); textSize = 20f })
+        val bottomCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottomCol.addView(zoomRow)
+        bottomCol.addView(bottom)
+        root.addView(bottomCol, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                val cam = camera ?: return true
+                val z = cam.cameraInfo.zoomState.value ?: return true
+                cam.cameraControl.setZoomRatio((z.zoomRatio * d.scaleFactor).coerceIn(z.minZoomRatio, z.maxZoomRatio))
+                zoomBar.progress = (cam.cameraInfo.zoomState.value?.linearZoom ?: 0f).times(100).toInt()
+                return true
+            }
+        })
+        preview.setOnTouchListener { v, e ->
+            pinch.onTouchEvent(e)
+            if (e.action == MotionEvent.ACTION_UP && !pinch.isInProgress && e.eventTime - e.downTime < 250) {
+                val pt = preview.meteringPointFactory.createPoint(e.x, e.y)
+                camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(pt).build())
+                v.performClick()
+            }
+            true
+        }
 
         setContentView(root)
         refresh()
@@ -165,7 +211,7 @@ class CaptureActivity : ComponentActivity() {
                     .setTargetRotation(display?.rotation ?: 0)
                     .build()
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, ic)
+                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, ic)
                 capture = ic
             } catch (e: Exception) { toast("카메라를 열지 못했습니다: ${e.message}") }
         }, ContextCompat.getMainExecutor(this))
@@ -191,7 +237,7 @@ class CaptureActivity : ComponentActivity() {
     private fun sort(tmp: File, text: String) {
         val got = ArrayList<String>()
         val plate = Plates.find(text).map(Plates::normalize).firstOrNull { Plates.isPlate(it) }
-        val phone = Phones.find(text).firstOrNull { it.startsWith("01") && Phones.isPhone(it) }
+        val phone = findPhone(text)
         val km = if (plate == null && phone == null) odometer(text) else null
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
@@ -212,6 +258,28 @@ class CaptureActivity : ComponentActivity() {
             hintView.text = "정비 사진 저장 → ${Plates.pretty(p)}"
         }
         refresh()
+    }
+
+    /** 휴대폰 번호: 글자 인식이 헷갈리는 글자(O→0, l→1, S→5 …)를 고치고, 띄어쓰기·하이픈 무시하고 찾음 */
+    private fun findPhone(text: String): String? {
+        fun fix(t: String) = t.map { c -> when (c) {
+            'O', 'o', 'D', 'Q', 'ㅇ', '〇' -> '0'; 'I', 'l', '|', '!', 'i', 'L', 'ㅣ', '/' -> '1'
+            'S', 's' -> '5'; 'B' -> '8'; 'Z', 'z' -> '2'; 'G', 'b' -> '6'; 'g', 'q' -> '9'; 'T' -> '7'; 'A' -> '4'
+            else -> c } }.joinToString("")
+        val re = Regex("01[016789]\\d{7,8}")
+        val lines = text.lines() + text.replace("\n", " ")
+        val found = ArrayList<String>()
+        for (line in lines) {
+            // 숫자 사이의 띄어쓰기·하이픈·점 제거 (한 줄 안에서만)
+            val compact = fix(line).replace(Regex("(?<=[0-9])[\\s\\-.·,_~)(]+(?=[0-9])"), "")
+            re.findAll(compact).forEach { m ->
+                val d = m.value
+                // 010은 11자리여야 함
+                val ok = if (d.startsWith("010")) d.length == 11 else d.length in 10..11
+                if (ok) found.add(d) else if (d.startsWith("010") && d.length > 11) found.add(d.take(11))
+            }
+        }
+        return found.firstOrNull { it.startsWith("010") } ?: found.firstOrNull()
     }
 
     /** 차번호·전화번호·주행거리가 다 모이면 바로 카호스 입고 등록 */
