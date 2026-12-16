@@ -1,5 +1,6 @@
 package kr.sy.announcer
 
+import kotlin.concurrent.thread
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Notification
@@ -118,6 +119,15 @@ object Updater {
             }
         } catch (_: Exception) {
         } finally { busy = false }
+    }
+
+    /** '성열카 차번호 인식' 새 버전 받아서 설치 화면 띄우기 (설정 화면 '업데이트' 버튼) */
+    fun installReader(ctx: Context, done: (Boolean) -> Unit) {
+        thread {
+            val f = try { download(ctx, AccessKeeper.READER_URL, "sy-reader-${System.currentTimeMillis()}.apk", null) } catch (_: Exception) { null }
+            if (f != null) install(ctx, f, AccessKeeper.READER_PKG)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { done(f != null) }
+        }
     }
 
     private fun notifyManual(ctx: Context, r: Release) {

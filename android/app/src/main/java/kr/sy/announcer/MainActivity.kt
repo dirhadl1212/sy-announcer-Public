@@ -331,9 +331,14 @@ class MainActivity : Activity() {
         if (!::accRow.isInitialized) return
         val readerIn = AccessKeeper.readerInstalled(this)
         val accOn = isAccessibilityOn()
-        mark(accRow, accOn, "차번호 인식 켜짐 (업데이트해도 유지)",
-            if (!readerIn) "'성열카 차번호 인식' 앱 없음 (설치 필요)" else "차번호 인식 꺼짐 ('성열카 차번호 인식' 켜기)", accBtn)
-        accBtn.text = if (!readerIn) "설치" else "켜기"
+        val readerOld = readerIn && (AccessKeeper.readerCode(this) ?: 0L) < AccessKeeper.READER_VERSION
+        mark(accRow, accOn && !readerOld, "차번호 인식 켜짐 (업데이트해도 유지)",
+            when {
+                !readerIn -> "'성열카 차번호 인식' 앱 없음 (설치 필요)"
+                readerOld -> "'성열카 차번호 인식' 새 버전이 있습니다 (업데이트 후 접근성 다시 켜기)"
+                else -> "차번호 인식 꺼짐 ('성열카 차번호 인식' 켜기)"
+            }, accBtn)
+        accBtn.text = when { !readerIn -> "설치"; readerOld -> "업데이트"; else -> "켜기" }
         mark(ovRow, Settings.canDrawOverlays(this), "플로팅 창 허용됨", "'다른 앱 위에 표시' 허용 필요 (플로팅 창)", ovBtn)
 
         val notiOk = Build.VERSION.SDK_INT < 33 ||
@@ -388,6 +393,15 @@ class MainActivity : Activity() {
     private fun isAccessibilityOn(): Boolean = AccessKeeper.isOn(this)
 
     private fun openAccessibility() {
+        val code = AccessKeeper.readerCode(this)
+        if (code != null && code < AccessKeeper.READER_VERSION) {
+            accBtn.text = "받는 중…"
+            Updater.installReader(this) { ok ->
+                android.widget.Toast.makeText(this, if (ok) "설치 화면에서 '업데이트'를 누른 뒤, 접근성에서 다시 켜 주세요" else "받지 못했습니다. 인터넷을 확인하세요", android.widget.Toast.LENGTH_LONG).show()
+                refresh()
+            }
+            return
+        }
         if (!AccessKeeper.readerInstalled(this)) {
             // 차번호 인식 앱 받기 (설치 화면에서 '설치'만 누르면 됨)
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AccessKeeper.READER_URL)))
