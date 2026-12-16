@@ -51,10 +51,10 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :reader:testDebugUnitTest
+          ./gradlew --no-daemon :reader:testDebugUnitTest :app:testDebugUnitTest
       - name: 테스트 실패 내용
         if: failure()
-        run: find android/reader/build/test-results -name '*.xml' -exec grep -l '<failure' {} + | xargs -r cat | head -300
+        run: find android/reader/build/test-results android/app/build/test-results -name '*.xml' -exec grep -l '<failure' {} + | xargs -r cat | head -300
       - name: 태블릿·휴대폰 APK
         if: env.ANDROID_SAME != '1'
         working-directory: android

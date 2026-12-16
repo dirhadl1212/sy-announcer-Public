@@ -79,11 +79,6 @@ class CaptureActivity : ComponentActivity() {
     private var started = false
     private val reader by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
 
-    private val PLATE_HANGUL = "가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호육해공국합"
-
-    /** 번호판 일부 (예: '가 3456', '12가') — 반만 읽힌 번호판을 주행거리로 착각하지 않게 */
-    private val partialPlate by lazy { Regex("[$PLATE_HANGUL]\\s?\\d{4}(?!\\d)|(?<!\\d)\\d{2,3}\\s?[$PLATE_HANGUL](?![가-힣])") }
-
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
@@ -281,16 +276,9 @@ class CaptureActivity : ComponentActivity() {
 
     private fun sort(tmp: File, text: String) {
         val got = ArrayList<String>()
-        val phone = findPhone(text)
-        // 번호판 글자로 쓰이는 한글만 (전화번호·글자 섞인 것을 차번호로 잘못 읽지 않게)
-        val plate = Plates.find(text).map(Plates::normalize).firstOrNull { p ->
-            Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
-                (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
-        }
-        // 아직 어느 차인지 모르고(번호판·플로팅 창 둘 다 없음) 주행거리도 비었으면: 정비 사진일 리 없으니
-        // 계기판 글자(km·ODO)가 안 읽혀도 큰 숫자를 주행거리로 봄 → 계기판을 먼저 찍어도 입고 진행
-        val lenient = target() == null && kmEdit.text.isNullOrBlank() && !partialPlate.containsMatchIn(text)
-        val km = if (plate == null && phone == null) odometer(text, lenient) else null
+        // 글자 나누기는 ShotText 한 곳에서 (테스트로 찍는 순서·사진 종류별 결과를 미리 확인)
+        val shot = ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank())
+        val plate = shot.plate; val phone = shot.phone; val km = shot.km
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
         if (km != null) { kmEdit.setText(km); got.add("주행거리 ${km}km") }
@@ -303,13 +291,13 @@ class CaptureActivity : ComponentActivity() {
             regLabel()
             // 계기판을 가까이(줌) 찍은 다음 번호판을 그 줌 그대로 찍으면 번호판이 화면을 벗어나 못 읽음 → 줌·초점 원래대로
             resetZoom()
-        } else if (Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000").containsMatchIn(text)) {
+        } else if (shot.dashboard) {
             // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
             hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요."
         } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
-            partialPlate.containsMatchIn(text)) {
+            shot.partialPlate) {
             // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
             tmp.delete()
             resetZoom()
@@ -332,66 +320,6 @@ class CaptureActivity : ComponentActivity() {
             hintView.text = "정비 사진 저장 → ${Plates.pretty(p)}"
         }
         refresh()
-    }
-
-    /** 휴대폰 번호: 글자 인식이 헷갈리는 글자(O→0, l→1, S→5 …)를 고치고, 띄어쓰기·하이픈 무시하고 찾음 */
-    private fun findPhone(text: String): String? {
-        // 숫자 옆에 붙은 O·I·l 만 0·1로 고침 (그 밖의 글자는 그대로 → 엉뚱한 번호를 만들지 않음)
-        fun fix(t: String) = t.replace(Regex("(?<=[0-9\\s-])[Oo](?=[0-9\\s-])|^[Oo](?=[0-9])"), "0")
-            .replace(Regex("(?<=[0-9\\s-])[Il|](?=[0-9\\s-])"), "1")
-        val re = Regex("01[016789]\\d{7,8}")
-        val found = ArrayList<String>()
-        for (line in text.lines()) {
-            // 숫자 사이의 띄어쓰기·하이픈·점은 무시 (한 줄 안에서만)
-            val compact = fix(line).replace(Regex("(?<=[0-9])[\\s\\-.·]+(?=[0-9])"), "")
-            re.findAll(compact).forEach { m ->
-                val d = m.value
-                // 진짜 숫자가 충분히 있어야 함 (사진 속 무늬를 번호로 읽지 않게)
-                if (line.count(Char::isDigit) < 9) return@forEach
-                // 010-XXXX-XXXX: 11자리, 가운데 첫 숫자는 2~9
-                val ok = if (d.startsWith("010")) d.length == 11 && d[3] in '2'..'9' else d.length in 10..11 && d[3] != '0'
-                if (ok) found.add(d)
-            }
-        }
-        return found.firstOrNull { it.startsWith("010") } ?: found.firstOrNull()
-    }
-
-    /** 차번호·전화번호·주행거리가 다 모이면 바로 카호스 입고 등록 */
-
-    /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
-    private fun odometer(text: String, lenient: Boolean = false): String? {
-        // 계기판 숫자 글꼴(7세그먼트)은 글자로 잘못 읽히기 쉬움: B→8, S·$→5, O·D→0, Z→2, A→4, T→7 …
-        fun fix(t: String) = t.map { c -> when (c) {
-            'O', 'o', 'D', 'Q', '〇' -> '0'; 'I', 'l', '|', '!', 'i' -> '1'; 'Z', 'z' -> '2'
-            'A', 'Y' -> '4'; 'S', 's', '$' -> '5'; 'G', 'b' -> '6'; 'T' -> '7'; 'B' -> '8'; 'g', 'q' -> '9'
-            else -> c } }.joinToString("")
-        val unit = Regex("\\s*(?:km|KM|Km|kM|㎞)")
-        val cands = ArrayList<Long>()
-        // 주행가능거리(남은 연료로 갈 수 있는 거리, 예: '주행가능거리 671 km')는 총 주행거리가 아님 → 뺌
-        val range = Regex("가능|잔여|남은|DTE|RANGE|Range|range")
-        val lines = text.lines()
-        for ((idx, src) in (lines + text.replace("\n", " ")).withIndex()) {
-            val prev = if (idx in 1 until lines.size) lines[idx - 1] else ""
-            // 'km' 앞의 숫자 (띄어 읽힌 숫자 87 472 도 붙여서). 소수점 있는 건 구간거리(55.3 km)라 뺌
-            val line = src.replace(Regex("[Kk][Mm]|㎞"), "km") // km 글자는 고치지 않게 먼저 표시
-            val fixed = fix(line.replace("km", "\u0000")).replace("\u0000", "km")
-            Regex("([0-9][0-9 ,.]{1,10}[0-9])").findAll(fixed).forEach { m ->
-                val after = fixed.substring(m.range.last + 1)
-                if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
-                val raw = m.value.replace(" ", "")
-                if (Regex("\\.\\d{1,2}$").containsMatchIn(raw)) return@forEach
-                // 바로 앞 글(같은 줄 앞 14자, 또는 윗줄)이 '주행가능거리'면 남은 거리라 뺌
-                val ctx = line.substring(maxOf(0, m.range.first - 14), m.range.first)
-                if (range.containsMatchIn(ctx) || (line.substring(0, m.range.first).isBlank() && range.containsMatchIn(prev))) return@forEach
-                raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
-            }
-        }
-        cands.maxOrNull()?.let { return it.toString() }
-        if (!lenient && !Regex("ODO|km|KM|㎞|주행").containsMatchIn(text)) return null
-        // km 옆 숫자를 못 찾았을 때: 4~7자리 정수 중 가장 큰 것 (x1000 r/min 같은 눈금 글자는 뺌)
-        return Regex("(?<![\\d.:xX×])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d|\\s*r/?min|\\s*rpm)")
-            .findAll(fix(text)).map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
-            .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()?.toString()
     }
 
     /** 차번호를 모를 때 찍은 정비 사진 (30분 지나면 버림) */
