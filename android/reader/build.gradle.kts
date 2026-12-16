@@ -47,7 +47,6 @@ val robolectricJars: Configuration by configurations.creating { isTransitive = f
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
-    robolectricJars("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
     robolectricJars("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
 
