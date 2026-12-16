@@ -40,7 +40,24 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = false }
 }
 
+// Robolectric 안드로이드 이미지(android-all)를 테스트 중에 Maven에서 직접 받으면 가끔 429(요청 많음)로 실패함
+// → Gradle 의존성으로 받아(캐시됨) 폴더에 두고, 테스트는 그 폴더에서만 읽게(offline)
+val robolectricJars: Configuration by configurations.creating { isTransitive = false }
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    robolectricJars("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+}
+
+val robolectricDir = layout.buildDirectory.dir("robolectric-jars")
+val copyRobolectricJars by tasks.registering(Copy::class) {
+    from(robolectricJars)
+    into(robolectricDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.absolutePath)
 }
