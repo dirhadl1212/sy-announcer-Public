@@ -13,9 +13,12 @@ import android.os.Looper
 /** 카호스 입고 자동 등록 요청 (실제 누르기는 '성열카 차번호 인식' 앱이 카호스 앱에서) */
 object Intakes {
     @Volatile private var lastMsgAt = 0L
+    /** 마지막으로 보낸 입고 정보 (카메라 칸에 적혀 있던 그대로) — 멈추면 카메라에 되살림 */
+    @Volatile private var lastTyped: Triple<String, String, String>? = null
     private val main = Handler(Looper.getMainLooper())
 
-    fun start(ctx: Context, plate: String, phone: String, km: String, fallback: String? = null, update: Boolean = false): String? {
+    fun start(ctx: Context, plate: String, phone: String, km: String, fallback: String? = null, update: Boolean = false,
+              asTyped: Triple<String, String, String>? = null): String? {
         val app = ctx.applicationContext
         val code = AccessKeeper.readerCode(app)
         if (code == null || code < AccessKeeper.READER_VERSION) {
@@ -29,6 +32,7 @@ object Intakes {
         val launch = app.packageManager.getLaunchIntentForPackage(pkg)
         try { launch?.let { ctx.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) } } catch (_: Exception) {}
         val sentAt = System.currentTimeMillis()
+        lastTyped = asTyped
         app.sendBroadcast(Intent("kr.sy.announcer.reader.INTAKE").setPackage(AccessKeeper.READER_PKG)
             .putExtra("pkg", pkg).putExtra("plate", Plates.normalize(plate))
             .putExtra("phone", phone.filter(Char::isDigit)).putExtra("km", km.filter(Char::isDigit))
@@ -44,7 +48,16 @@ object Intakes {
     fun onProgress(ctx: Context, msg: String) {
         lastMsgAt = System.currentTimeMillis()
         Status.post(msg, false)
-        val end = msg.startsWith("✓") || msg.contains("멈춤") || msg.contains("오류")
+        val failed = msg.contains("멈춤") || msg.contains("오류")
+        val end = msg.startsWith("✓") || failed
+        if (msg.startsWith("✓")) lastTyped = null
+        val typed = lastTyped
+        if (failed && typed != null) {
+            // 찍어 둔 정보를 버리지 않음: 알림을 누르면 카메라가 그 정보 그대로 열려서 고쳐서 다시 누르면 됨
+            CaptureActivity.restore(typed.first, typed.second, typed.third, "지난 입고가 멈췄습니다: ${msg.substringAfter(": ")}\n정보를 확인하고 아래 버튼을 다시 눌러 주세요.")
+            notifyNow(ctx, "$msg\n(눌러서 다시 시도 — 찍은 정보 그대로)", true, CaptureActivity.openIntent(ctx))
+            return
+        }
         notifyNow(ctx, msg, end, null)
     }
 

@@ -46,9 +46,19 @@ class CaptureActivity : ComponentActivity() {
     companion object {
         // 카메라를 닫았다 다시 열어도 찍어 둔 입고 정보 유지 (30분, 등록하면 비움)
         private var keepPlate = ""; private var keepPhone = ""; private var keepKm = ""; private var keepAt = 0L
+        /** 지난 입고가 멈췄을 때 카메라를 열면 보여 줄 말 */
+        private var keepNote = ""
+
+        /** 카호스 입고가 멈추면: 찍어 둔 입고 정보를 되살려 둠 → 카메라를 열면 그대로 있어서 고쳐서 다시 누르기만 하면 됨 */
+        fun restore(plate: String, phone: String, km: String, note: String) {
+            keepPlate = plate; keepPhone = phone; keepKm = km; keepNote = note; keepAt = System.currentTimeMillis()
+        }
+
+        fun openIntent(ctx: Context) = Intent(ctx, CaptureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
         fun open(ctx: Context) {
-            ctx.startActivity(Intent(ctx, CaptureActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            ctx.startActivity(openIntent(ctx))
         }
     }
 
@@ -202,8 +212,16 @@ class CaptureActivity : ComponentActivity() {
         if (System.currentTimeMillis() - keepAt < 30 * 60_000L && (keepPlate + keepPhone + keepKm).isNotEmpty()) {
             plateEdit.setText(keepPlate); phoneEdit.setText(keepPhone); kmEdit.setText(keepKm)
             intakeBox.visibility = View.VISIBLE
+            if (keepNote.isNotEmpty()) hintView.text = keepNote
             regLabel()
         }
+        keepNote = ""
+        // 차번호를 손으로 고치면 버튼 글자·정비 사진 대상도 바로 바뀜
+        plateEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { regLabel(); refresh() }
+        })
         refresh()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
@@ -363,7 +381,8 @@ class CaptureActivity : ComponentActivity() {
         if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판이나 전화번호를 찍어 주세요")
         // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
         val update = floating != null && (typed.isEmpty() || typed == floating)
-        val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update)
+        val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update,
+            asTyped = Triple(plateEdit.text.toString(), phoneEdit.text.toString(), kmEdit.text.toString()))
         if (err != null) { hintView.text = err; return }
         started = true
         toast(when {
