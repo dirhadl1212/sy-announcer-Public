@@ -213,6 +213,8 @@ object Contact {
     fun onSaved(ctx: Context, plate: String, phone: String, kind: String, name: String) {
         val msg = saveMessage(plate, kind, name)
         saveResults["$plate/$phone"] = msg
+        // 카호스 입고 처리 중(고객 등록 화면 등)에는 '차 이름 못 찾음' 같은 글이 입고 진행·멈춤 이유를 가리지 않게 함
+        if (kind != "saved" && Intakes.recent()) return
         Status.post(msg, false)
         val p = Prefs(ctx)
         // 이미 연락처에 있는 경우는 알릴 필요 없음 (화면 표시만)

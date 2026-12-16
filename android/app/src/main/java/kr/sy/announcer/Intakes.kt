@@ -41,6 +41,9 @@ object Intakes {
         return null
     }
 
+    /** 카호스 입고를 방금(1분 반 안에) 하고 있었는지 — 그동안은 연락처 '저장 안 함' 같은 글로 입고 진행·멈춤 글을 덮지 않음 */
+    fun recent() = System.currentTimeMillis() - lastMsgAt < 90_000
+
     fun onProgress(ctx: Context, msg: String) {
         lastMsgAt = System.currentTimeMillis()
         Status.post(msg, false)
