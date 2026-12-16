@@ -7,6 +7,11 @@
 
     <queries>
         <package android:name="kr.sy.announcer" />
+        <!-- 카호스 앱을 열 수 있게 (안드로이드 11부터는 이게 있어야 다른 앱이 보임) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <provider android:authorities="kr.sy.announcer.screen" />
     </queries>
 

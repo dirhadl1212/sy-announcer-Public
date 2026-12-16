@@ -25,10 +25,14 @@ object Intakes {
         }
         if (!AccessKeeper.isOn(app)) return "'성열카 차번호 인식' 접근성이 꺼져 있습니다. 성열카 매니저 첫 화면에서 켜 주세요."
         val pkg = PlateService.get(app).carhosPkg ?: return "이 휴대폰에서 카호스 앱을 찾지 못했습니다."
+        // 카호스를 바로 앞으로 꺼냄 (지금 화면을 보고 있으니 이 앱이 여는 게 가장 빠름)
+        val launch = app.packageManager.getLaunchIntentForPackage(pkg)
+        try { launch?.let { ctx.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) } } catch (_: Exception) {}
         val sentAt = System.currentTimeMillis()
         app.sendBroadcast(Intent("kr.sy.announcer.reader.INTAKE").setPackage(AccessKeeper.READER_PKG)
             .putExtra("pkg", pkg).putExtra("plate", Plates.normalize(plate))
-            .putExtra("phone", phone.filter(Char::isDigit)).putExtra("km", km.filter(Char::isDigit)),
+            .putExtra("phone", phone.filter(Char::isDigit)).putExtra("km", km.filter(Char::isDigit))
+            .putExtra("launcher", launch?.component?.className),
             "kr.sy.announcer.permission.CALL")
         // 4초 안에 인식 앱이 아무 말이 없으면 알려 줌
         main.postDelayed({

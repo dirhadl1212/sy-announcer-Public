@@ -34,7 +34,7 @@ class ReaderService : AccessibilityService() {
             val pkg = i.getStringExtra("pkg").orEmpty()
             val plate = i.getStringExtra("plate").orEmpty()
             if (pkg.isEmpty() || plate.isEmpty()) return
-            Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty()) { msg ->
+            Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty(), i.getStringExtra("launcher")) { msg ->
                 tell("intake", msg, null)
             }.start()
         }

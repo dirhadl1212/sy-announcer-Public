@@ -23,6 +23,7 @@ class Intake(
     private val plate: String,   // 예: 39도9324
     private val phone: String,   // 숫자만, 없으면 ""
     private val km: String,      // 숫자만, 없으면 ""
+    private val launcher: String?, // 카호스 첫 화면 이름 (성열카 매니저가 알려 줌)
     private val say: (String) -> Unit,
 ) {
     companion object { @Volatile var running = false }
@@ -218,9 +219,11 @@ class Intake(
     private fun root(): AccessibilityNodeInfo? = try { svc.rootInActiveWindow } catch (_: Exception) { null }
 
     private fun launch() {
-        val i = svc.packageManager.getLaunchIntentForPackage(pkg) ?: throw Stop("카호스 앱을 찾지 못함")
+        val i = svc.packageManager.getLaunchIntentForPackage(pkg)
+            ?: launcher?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(pkg, it) }
+            ?: throw Stop("카호스 앱을 찾지 못함")
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        svc.startActivity(i)
+        try { svc.startActivity(i) } catch (e: Exception) { throw Stop("카호스 앱을 열지 못함") }
     }
 
     private fun all(r: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
