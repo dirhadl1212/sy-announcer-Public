@@ -118,7 +118,7 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
     private val NEVER_READ = listOf("messag", "mms", "dialer", "contacts", "incallui", "telecom", "kakao", "launcher", "gallery", "camera")
 
     /** 휴대폰·태블릿에 설치된 카호스 앱 (이름에 '카호스'가 들어간 앱) */
-    private val carhosPkg: String? by lazy {
+    val carhosPkg: String? by lazy {
         try {
             val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
             packageManager.queryIntentActivities(i, 0).firstOrNull { ri ->

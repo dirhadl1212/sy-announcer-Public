@@ -54,4 +54,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
+    // 번호판·계기판·전화번호 글자 읽기 (휴대폰 안에서, 사진을 밖으로 안 보냄)
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 }

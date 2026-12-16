@@ -1,6 +1,11 @@
 package kr.sy.announcer.reader
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -23,8 +28,23 @@ class ReaderService : AccessibilityService() {
     private var lastSig = 0
     private var lastSent = 0L
 
+    // 성열카 매니저 → '카호스 입고 해 줘' (같은 서명 앱만 보낼 수 있음)
+    private val intakeRcv = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val pkg = i.getStringExtra("pkg").orEmpty()
+            val plate = i.getStringExtra("plate").orEmpty()
+            if (pkg.isEmpty() || plate.isEmpty()) return
+            Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty()) { msg ->
+                tell("intake", msg, null)
+            }.start()
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        val f = IntentFilter("kr.sy.announcer.reader.INTAKE")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(intakeRcv, f, "kr.sy.announcer.permission.CALL", null, Context.RECEIVER_EXPORTED)
+        else registerReceiver(intakeRcv, f, "kr.sy.announcer.permission.CALL", null)
         tell("hello", "", null)
         dump()
     }
@@ -40,6 +60,7 @@ class ReaderService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        try { unregisterReceiver(intakeRcv) } catch (_: Exception) {}
         tell("bye", "", null)
         super.onDestroy()
     }

@@ -21,6 +21,7 @@ class ScreenProvider : ContentProvider() {
         when (method) {
             "hello" -> ps.onReader(true)
             "bye" -> ps.onReader(false)
+            "intake" -> Intakes.onProgress(ctx, arg.orEmpty())
             "screen" -> {
                 val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
                 val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)

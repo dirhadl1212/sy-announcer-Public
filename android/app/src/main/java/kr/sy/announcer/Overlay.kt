@@ -86,6 +86,10 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     private val shootBtn = bigButton("📸 정비 사진 찍기", Color.parseColor("#0B7285")).apply {
         visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
     }
+    // 휴대폰: 카메라로 입고 (번호판·계기판·전화번호 찍기 → 카호스 앱에 자동 등록)
+    private val intakeBtn = bigButton("🚗 카메라 입고 등록", Color.parseColor("#5F3DC4")).apply {
+        visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
+    }
     // 못 받은 손님 +1: 차번호와 상관없이 개수만 셈 (기록은 휴대폰 도우미)
     private val missBtn = Button(svc).apply {
         text = "못 받은 손님 +1"; textSize = 14f; setTextColor(Color.parseColor("#D9480F")); setTypeface(typeface, Typeface.BOLD)
@@ -127,7 +131,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
         addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
-        addView(doneBtn); addView(checkBtn); addView(shootBtn); addView(photoBtn); addView(missBtn); addView(stopBtn); addView(logView)
+        addView(doneBtn); addView(checkBtn); addView(intakeBtn); addView(shootBtn); addView(photoBtn); addView(missBtn); addView(stopBtn); addView(logView)
     }
 
     private var attached = false
@@ -155,6 +159,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         smsBtn.setOnClickListener { svc.smsCustomer() }
         photoBtn.setOnClickListener { svc.photoCustomer() }
         shootBtn.setOnClickListener { CaptureActivity.open(svc, svc.currentPlate) }
+        intakeBtn.setOnClickListener { CaptureActivity.open(svc, null, intake = true) }
         missBtn.setOnClickListener {
             logView.text = "못 받은 손님 기록 중…"
             Contact.missed(svc)

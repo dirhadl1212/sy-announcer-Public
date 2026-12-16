@@ -231,6 +231,7 @@ class MainActivity : Activity() {
 
         section("정비 사진 문자")
         col.addView(small("[추천] 휴대폰에서 '📸 정비 사진 찍기'로 찍으면 차번호별로 보관됩니다. '고객에게 보내기'나 '📷 정비 사진 문자'를 누르면 그 사진이 고객에게 사진 문자로 나가고, 보낸 사진은 비워집니다. 카호스 필요 없음.\n\n찍은 사진이 없으면 예전처럼 카호스에 등록한 사진을 PC 크롬을 거쳐 보냅니다. (차번호·계기판 사진은 보내지 않음)"))
+        col.addView(action("🚗 카메라 입고 등록") { CaptureActivity.open(this, null, intake = true) }, lp(top = 8f, h = 52f))
         col.addView(action("📸 정비 사진 찍기") { CaptureActivity.open(this, try { PlateService.get(this).currentPlate } catch (_: Exception) { null }) }, lp(top = 8f, h = 52f))
         col.addView(label("카호스 아이디"))
         val chUser = field(prefs.carhosUser, "아이디") { }
