@@ -67,7 +67,7 @@ class Intake(
         // 고객
         if (phone.isNotEmpty()) {
             if (hasText(root(), "미등록")) customer(snippet, returning)
-            else if (customerHasNoPhone()) say("$plate 기존 고객에 전화번호가 없습니다. 전화번호(${prettyPhone(phone)})는 직접 넣어 주세요.")
+            if (!hasText(root(), "미등록") && customerHasNoPhone()) addPhoneToExisting()
         }
 
         // 주행거리
@@ -101,6 +101,30 @@ class Intake(
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }
         throw Stop("카호스 첫 화면으로 못 돌아감")
+    }
+
+    /** 번호 없는 기존 고객: 고객 등록 화면에서 이름은 그대로, 전화번호만 넣고 등록 → '기존 고객 정보 수정하기' */
+    private fun addPhoneToExisting() {
+        val pretty = prettyPhone(phone)
+        val btn = exact(root(), "고객 등록") ?: exact(root(), "고객 수정") ?: exact(root(), "수정")
+        if (btn == null) { say("$plate 기존 고객 전화번호 칸을 못 찾음 — 전화번호($pretty)는 직접 넣어 주세요"); return }
+        click(btn)
+        val r = waitNode(6000) { r -> if (exact(r, "신규 고객 추가") != null || editables(r).size >= 2) r else null }
+        if (r == null || exact(r, "신규 고객 추가") != null) {
+            // 고객 목록이 열리면 건드리지 않고 돌아감
+            if (r != null) svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            say("$plate 기존 고객 수정 화면이 아님 — 전화번호($pretty)는 직접 넣어 주세요"); sleep(800); return
+        }
+        val eds = editables(r)
+        val phoneEd = eds.firstOrNull { hintOf(it).contains("전화") } ?: eds[1]
+        setText(phoneEd, phone)   // 이름은 그대로 둠
+        sleep(300)
+        click(exact(root(), "등록") ?: exact(root(), "저장") ?: throw Stop("고객 '등록' 버튼을 못 찾음"))
+        val pick = waitNode(5000) { r2 -> all(r2).firstOrNull { !it.isEditable && it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
+        if (pick != null) click(pick)
+        waitNode(10000) { r2 -> dialogs(r2); exact(r2, "입고완료") } ?: throw Stop("고객 전화번호 저장 후 돌아오지 않음")
+        say("$plate 기존 고객에 전화번호 $pretty 추가")
+        sleep(600)
     }
 
     /** 고객 정보 칸의 '전화번호' 바로 뒤가 '-' 이면 번호 없는 고객 */
@@ -138,7 +162,7 @@ class Intake(
             say("$plate 기존 고객(${pretty}) 연결")
             click(row)
         } else if (byPlate != null) {
-            say("$plate 기존 고객 '${byPlate.text}' 연결 (전화번호 ${pretty}는 직접 넣어 주세요)")
+            say("$plate 기존 고객 '${byPlate.text}' 연결")
             click(byPlate)
         } else {
             click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
@@ -178,7 +202,9 @@ class Intake(
 
     /** 중간에 뜨는 물음 처리: 차주 변경은 항상 '기존 고객 정보 수정' */
     private fun dialogs(r: AccessibilityNodeInfo) {
-        if (hasText(r, "차량 주인이 바뀌었나요")) exact(r, "기존 고객 정보 수정")?.let { click(it); sleep(800) }
+        // 차주 변경·같은 번호 고객 물음: 항상 '기존 고객 정보 수정(하기)'
+        all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim()?.startsWith("기존 고객 정보 수정") == true }
+            ?.let { click(it); sleep(800) }
     }
 
     // ───────── 화면 판별 ─────────
