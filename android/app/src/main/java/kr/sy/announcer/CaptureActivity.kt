@@ -66,6 +66,8 @@ class CaptureActivity : ComponentActivity() {
     private var started = false
     private val reader by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
 
+    private val PLATE_HANGUL = "가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호육해공국합"
+
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
@@ -103,7 +105,16 @@ class CaptureActivity : ComponentActivity() {
         plateEdit = field("차번호", InputType.TYPE_CLASS_TEXT)
         phoneEdit = field("고객 전화번호", InputType.TYPE_CLASS_PHONE)
         kmEdit = field("주행거리 (km)", InputType.TYPE_CLASS_NUMBER)
-        intakeBox.addView(plateEdit); intakeBox.addView(phoneEdit); intakeBox.addView(kmEdit)
+        // 칸마다 이름을 붙여 둠 (숫자만 보면 어느 칸인지 헷갈리지 않게)
+        for ((label, ed) in listOf("차번호" to plateEdit, "전화번호" to phoneEdit, "주행거리" to kmEdit)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply { text = label; setTextColor(Color.parseColor("#FFE08A")); textSize = 15f
+                setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(dp(78f), -2))
+            ed.hint = "아직 못 읽음"
+            row.addView(ed, LinearLayout.LayoutParams(0, -2, 1f))
+            if (label == "주행거리") row.addView(TextView(this).apply { text = "km"; setTextColor(Color.WHITE); textSize = 15f })
+            intakeBox.addView(row)
+        }
         val reg = Button(this).apply {
             text = "지금 카호스 입고 등록"; textSize = 15f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
             setTypeface(typeface, Typeface.BOLD); background = round(Color.parseColor("#5F3DC4"), 10f)
@@ -236,8 +247,12 @@ class CaptureActivity : ComponentActivity() {
 
     private fun sort(tmp: File, text: String) {
         val got = ArrayList<String>()
-        val plate = Plates.find(text).map(Plates::normalize).firstOrNull { Plates.isPlate(it) }
         val phone = findPhone(text)
+        // 번호판 글자로 쓰이는 한글만 (전화번호·글자 섞인 것을 차번호로 잘못 읽지 않게)
+        val plate = Plates.find(text).map(Plates::normalize).firstOrNull { p ->
+            Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
+                (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
+        }
         val km = if (plate == null && phone == null) odometer(text) else null
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
@@ -303,15 +318,22 @@ class CaptureActivity : ComponentActivity() {
     }
 
     private fun registerIntake() {
-        val p = Plates.normalize(plateEdit.text.toString())
-        if (!Plates.isPlate(p)) return toast("번호판을 먼저 찍어 주세요")
+        val typed = Plates.normalize(plateEdit.text.toString())
+        if (typed.isNotEmpty() && !Plates.isPlate(typed)) return toast("차번호를 확인해 주세요")
         val phone = phoneEdit.text.toString().filter(Char::isDigit)
         if (phone.isNotEmpty() && !Phones.isPhone(phone)) return toast("전화번호를 확인해 주세요")
         val km = kmEdit.text.toString().filter(Char::isDigit)
-        val err = Intakes.start(this, p, phone, km)
+        // 차번호를 못 찍었으면: 전화번호로 카호스에서 찾고, 그래도 없으면 플로팅 창의 차
+        val floating = repairPlate()
+        if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판이나 전화번호를 찍어 주세요")
+        val err = Intakes.start(this, typed, phone, km, floating)
         if (err != null) { hintView.text = err; return }
         started = true
-        toast("${Plates.pretty(p)} 카호스 입고 등록을 시작합니다. 휴대폰을 잠시 두세요.")
+        toast(when {
+            typed.isNotEmpty() -> "${Plates.pretty(typed)} 카호스 입고 등록을 시작합니다."
+            phone.isNotEmpty() -> "전화번호로 카호스에서 차를 찾아 입고 등록합니다."
+            else -> "${Plates.pretty(floating)} (플로팅 창의 차) 카호스 입고 등록을 시작합니다."
+        })
         finish()
     }
 

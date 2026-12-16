@@ -20,10 +20,11 @@ import kotlin.concurrent.thread
 class Intake(
     private val svc: AccessibilityService,
     private val pkg: String,
-    private val plate: String,   // 예: 39도9324
+    private var plate: String,   // 예: 39도9324 (비었으면 전화번호로 카호스에서 찾음)
     private val phone: String,   // 숫자만, 없으면 ""
     private val km: String,      // 숫자만, 없으면 ""
     private val launcher: String?, // 카호스 첫 화면 이름 (성열카 매니저가 알려 줌)
+    private val fallback: String?, // 못 찾으면 쓸 차번호 (플로팅 창의 차)
     private val say: (String) -> Unit,
 ) {
     companion object { @Volatile var running = false }
@@ -44,11 +45,27 @@ class Intake(
     // ───────── 순서 ─────────
 
     private fun run() {
-        say("$plate 카호스 입고 시작…")
+        say(if (plate.isNotEmpty()) "$plate 카호스 입고 시작…" else "전화번호 ${prettyPhone(phone)} 로 카호스에서 차 찾는 중…")
         goHomeAndOpenSearch()
+        val edit = waitNode(5000) { editables(it).firstOrNull() } ?: throw Stop("검색칸을 못 찾음")
+
+        // 차번호를 못 찍었으면: 카호스 검색에 전화번호 → 나온 이력의 차번호 (없으면 플로팅 창의 차)
+        if (plate.isEmpty()) {
+            if (phone.isNotEmpty()) {
+                setText(edit, phone)
+                val re = Regex("(?:[가-힣]{2})?\\d{2,3}[가-힣]\\d{4}")
+                val found = waitNode(3000) { r -> all(r).firstOrNull { n ->
+                    val t = n.text?.toString()?.replace(" ", "") ?: return@firstOrNull false
+                    !n.isEditable && !t.contains("\"") && re.containsMatchIn(t)
+                } }
+                found?.text?.toString()?.replace(" ", "")?.let { t -> re.find(t)?.value }?.let { plate = it }
+                if (plate.isNotEmpty()) say("전화번호로 찾은 차: $plate")
+            }
+            if (plate.isEmpty()) plate = fallback.orEmpty().also { if (it.isNotEmpty()) say("전화번호로 차를 못 찾아 플로팅 창의 차 $it 로 등록") }
+            if (plate.isEmpty()) throw Stop("차번호를 모름 — 번호판을 찍어 주세요")
+        }
 
         // 차번호 검색 → 맨 위 '등록하기' (새 정비)
-        val edit = waitNode(5000) { editables(it).firstOrNull() } ?: throw Stop("검색칸을 못 찾음")
         setText(edit, plate)
         val reg = waitNode(8000) { r -> exact(r, "등록하기") ?: exact(r, "신규 등록하기") }
             ?: throw Stop("'등록하기' 버튼이 안 나타남")
