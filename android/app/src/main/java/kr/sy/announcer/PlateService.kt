@@ -45,12 +45,18 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
     private var screen = "" // 지금 화면 글 전체 (띄어쓰기는 한 칸으로) — 차 이름 찾기용
 
     /** 차번호 주변 글 (연락처 이름에 쓸 차 이름을 도우미가 여기서 찾음) */
+    private val pastSnippet = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun snippet(p: String): String {
         // 차번호가 화면 여러 곳에 나올 수 있으므로 나온 곳마다 주변 글을 모음
         val re = Regex(p.toCharArray().joinToString("\\s?") { Regex.escape(it.toString()) })
-        return re.findAll(screen).take(6).joinToString(" | ") { m ->
+        val cur = re.findAll(screen).take(6).joinToString(" | ") { m ->
             screen.substring(maxOf(0, m.range.first - 200), minOf(screen.length, m.range.last + 1 + 200))
-        }.take(2800)
+        }.take(2000)
+        // 고객 등록 화면처럼 차 이름이 안 보이는 화면이면, 전에 본 그 차 화면(차 이름 있는 곳) 글을 붙여 씀
+        val before = pastSnippet[p].orEmpty()
+        if (Regex("현대|기아|쉐보레|르노|쌍용|KG|제네시스|디젤|가솔린|LPG|하이브리드|전기").containsMatchIn(cur)) pastSnippet[p] = cur
+        return (if (before.isNotEmpty() && before != cur) "$cur | $before" else cur).take(3600)
     }
 
     /** 차번호 바로 뒤(없으면 앞)에 붙어 나온 번호만 — 자동 저장은 이렇게 확실할 때만 */
