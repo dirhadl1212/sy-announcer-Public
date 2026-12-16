@@ -15,7 +15,7 @@ object ShotText {
     private val DASH = Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000|㎞")
 
     /** 계기판에서 볼 수 있는 글자 (km 글자가 안 읽혀도 계기판이라고 볼 근거). 번호판 사진에는 이런 글자가 없음 */
-    private val DASH_WIDE = Regex("(?i)ODO|TRIP|km|㎞|주행|연비|평균|rpm|r/min|x1000|MPH|℃|°C|AVG|L/100|연료|ECO")
+    private val DASH_WIDE = Regex("(?i)ODO|TRIP|km|㎞|주행|연비|평균|rpm|r/min|x1000|MPH|℃|°C|AVG|L/100")
 
     class Shot(
         val plate: String?, val phone: String?, val km: String?,
