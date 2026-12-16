@@ -135,8 +135,8 @@ class Trace(private val input: JSONObject) {
     }
 
     /** 칸에 한 동작 (누르기·글 넣기·스크롤 …) */
-    @Synchronized fun act(r: AccessibilityNodeInfo?, n: AccessibilityNodeInfo, action: Int, args: Bundle?, ok: Boolean) {
-        val idx = screen(r)
+    /** idx: 동작 직전에 screen()으로 저장해 둔 화면 번호 (동작 뒤에 읽으면 이미 바뀐 화면이 읽힘) */
+    @Synchronized fun act(idx: Int, n: AccessibilityNodeInfo, action: Int, args: Bundle?, ok: Boolean) {
         val b = android.graphics.Rect(); n.getBoundsInScreen(b)
         steps.put(JSONObject().put("ms", System.currentTimeMillis() - start).put("screen", idx)
             .put("act", Snap.actionName(action)).put("on", Snap.label(n))

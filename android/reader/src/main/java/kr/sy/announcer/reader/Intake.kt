@@ -381,9 +381,9 @@ class Intake(
 
     /** 칸에 동작 하나 (기록에 남김) */
     private fun act(n: AccessibilityNodeInfo, action: Int, args: Bundle? = null): Boolean {
-        val r = root()
+        val idx = trace.screen(root())
         val ok = try { if (args == null) n.performAction(action) else n.performAction(action, args) } catch (_: Exception) { false }
-        trace.act(r, n, action, args, ok)
+        trace.act(idx, n, action, args, ok)
         return ok
     }
 
