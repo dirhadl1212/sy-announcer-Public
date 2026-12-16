@@ -216,11 +216,13 @@ class CaptureActivity : ComponentActivity() {
             regLabel()
         }
         keepNote = ""
+        // 플로팅 창에 차가 없으면 처음부터 칸을 보여 줌 (번호판을 못 읽어도 차번호를 손으로 넣고 입고할 수 있게)
+        if (repairPlate() == null) { intakeBox.visibility = View.VISIBLE; regLabel() }
         // 차번호를 손으로 고치면 버튼 글자·정비 사진 대상도 바로 바뀜
         plateEdit.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) { regLabel(); refresh() }
+            override fun afterTextChanged(s: android.text.Editable?) { regLabel(); flushPending(); refresh() }
         })
         refresh()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -308,9 +310,17 @@ class CaptureActivity : ComponentActivity() {
             intakeBox.visibility = View.VISIBLE
             hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요."
         } else {
-            // 정비 사진: 플로팅 창의 차에 저장
+            // 정비 사진: 찍은 번호판의 차, 없으면 플로팅 창의 차에 저장
             val p = target()
-            if (p == null) { tmp.delete(); toast("플로팅 창에 차번호가 없어 정비 사진을 저장하지 못했습니다"); return }
+            if (p == null) {
+                // 아직 어느 차인지 모름: 버리지 않고 맡아 뒀다가 번호판을 찍거나 차번호를 넣으면 그 차로 옮김
+                tmp.renameTo(File(pendingDir(), tmp.name)) || run { tmp.copyTo(File(pendingDir(), tmp.name), true); tmp.delete() }
+                intakeBox.visibility = View.VISIBLE
+                hintView.text = "번호판을 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
+                    "번호판을 다시 찍거나 위 차번호 칸에 직접 넣으면 그 차로 저장·입고됩니다."
+                refresh()
+                return
+            }
             val dst = LocalPhotos.newFile(this, p)
             if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
             hintView.text = "정비 사진 저장 → ${Plates.pretty(p)}"
@@ -378,6 +388,23 @@ class CaptureActivity : ComponentActivity() {
             .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()?.toString()
     }
 
+    /** 차번호를 모를 때 찍은 정비 사진 (30분 지나면 버림) */
+    private fun pendingDir() = File(cacheDir, "pending").apply { mkdirs() }
+    private fun pending(): List<File> {
+        val old = System.currentTimeMillis() - 30 * 60_000L
+        return pendingDir().listFiles()?.filter { f -> (f.lastModified() >= old).also { if (!it) f.delete() } }
+            ?.sortedBy { it.name }.orEmpty()
+    }
+
+    /** 차번호가 정해지면 맡아 둔 정비 사진을 그 차로 옮김 */
+    private fun flushPending() {
+        val p = target() ?: return
+        val list = pending()
+        if (list.isEmpty()) return
+        for (f in list) { val dst = LocalPhotos.newFile(this, p); if (!f.renameTo(dst)) { f.copyTo(dst, true); f.delete() }; Thread.sleep(2) }
+        toast("맡아 둔 정비 사진 ${list.size}장을 ${Plates.pretty(p)} 에 저장했습니다")
+    }
+
     /** 아직 안 찍은 입고 정보 알려 주기 */
     private fun nextHint(): String {
         val left = listOfNotNull(
@@ -410,7 +437,7 @@ class CaptureActivity : ComponentActivity() {
         val km = kmEdit.text.toString().filter(Char::isDigit)
         // 차번호를 못 찍었으면: 전화번호로 카호스에서 찾고, 그래도 없으면 플로팅 창의 차
         val floating = repairPlate()
-        if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판이나 전화번호를 찍어 주세요")
+        if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판을 찍거나 위 차번호 칸에 직접 넣어 주세요")
         // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
         val update = floating != null && (typed.isEmpty() || typed == floating)
         val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update,
@@ -460,7 +487,7 @@ class CaptureActivity : ComponentActivity() {
 
     private fun refresh() {
         val p = target()
-        repairView.text = if (p == null) "정비 사진: 플로팅 창에 차번호 없음"
+        repairView.text = if (p == null) "정비 사진: 번호판을 찍으면 그 차에 저장" + pending().size.let { if (it > 0) " (맡아 둔 사진 ${it}장)" else "" }
             else "정비 사진 → ${Plates.pretty(p)}  (${LocalPhotos.count(this, p)}장)"
     }
 
