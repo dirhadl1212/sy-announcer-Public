@@ -46,9 +46,19 @@ class CaptureActivity : ComponentActivity() {
     companion object {
         // 카메라를 닫았다 다시 열어도 찍어 둔 입고 정보 유지 (30분, 등록하면 비움)
         private var keepPlate = ""; private var keepPhone = ""; private var keepKm = ""; private var keepAt = 0L
+        /** 지난 입고가 멈췄을 때 카메라를 열면 보여 줄 말 */
+        private var keepNote = ""
+
+        /** 카호스 입고가 멈추면: 찍어 둔 입고 정보를 되살려 둠 → 카메라를 열면 그대로 있어서 고쳐서 다시 누르기만 하면 됨 */
+        fun restore(plate: String, phone: String, km: String, note: String) {
+            keepPlate = plate; keepPhone = phone; keepKm = km; keepNote = note; keepAt = System.currentTimeMillis()
+        }
+
+        fun openIntent(ctx: Context) = Intent(ctx, CaptureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
         fun open(ctx: Context) {
-            ctx.startActivity(Intent(ctx, CaptureActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            ctx.startActivity(openIntent(ctx))
         }
     }
 
@@ -202,8 +212,16 @@ class CaptureActivity : ComponentActivity() {
         if (System.currentTimeMillis() - keepAt < 30 * 60_000L && (keepPlate + keepPhone + keepKm).isNotEmpty()) {
             plateEdit.setText(keepPlate); phoneEdit.setText(keepPhone); kmEdit.setText(keepKm)
             intakeBox.visibility = View.VISIBLE
+            if (keepNote.isNotEmpty()) hintView.text = keepNote
             regLabel()
         }
+        keepNote = ""
+        // 차번호를 손으로 고치면 버튼 글자·정비 사진 대상도 바로 바뀜
+        plateEdit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { regLabel(); refresh() }
+        })
         refresh()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
@@ -273,8 +291,17 @@ class CaptureActivity : ComponentActivity() {
             // 입고용 사진: 글자만 쓰고 지움
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
-            hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}"
+            hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}" + nextHint()
             regLabel()
+            // 계기판을 가까이(줌) 찍은 다음 번호판을 그 줌 그대로 찍으면 번호판이 화면을 벗어나 못 읽음 → 줌·초점 원래대로
+            resetZoom()
+        } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
+            Regex("[$PLATE_HANGUL]\\s?\\d{4}(?!\\d)|(?<!\\d)\\d{2,3}\\s?[$PLATE_HANGUL](?![가-힣])").containsMatchIn(text)) {
+            // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
+            tmp.delete()
+            resetZoom()
+            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요."
+            return
         } else if (Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000").containsMatchIn(text)) {
             // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
             tmp.delete()
@@ -351,6 +378,22 @@ class CaptureActivity : ComponentActivity() {
             .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()?.toString()
     }
 
+    /** 아직 안 찍은 입고 정보 알려 주기 */
+    private fun nextHint(): String {
+        val left = listOfNotNull(
+            "번호판".takeIf { !Plates.isPlate(Plates.normalize(plateEdit.text.toString())) },
+            "전화번호".takeIf { phoneEdit.text.isNullOrBlank() },
+            "계기판".takeIf { kmEdit.text.isNullOrBlank() })
+        return if (left.isEmpty()) "\n다 읽었습니다. 아래 버튼을 누르세요." else "\n남은 것: ${left.joinToString("·")} (없으면 바로 버튼)"
+    }
+
+    /** 줌 1배, 초점 자동으로 되돌림 */
+    private fun resetZoom() {
+        camera?.cameraControl?.setLinearZoom(0f)
+        camera?.cameraControl?.cancelFocusAndMetering()
+        zoomBar.progress = 0
+    }
+
     /** 버튼에 무엇을 할지 보여 줌: 플로팅 창 차에 추가 / 새 차 입고 */
     private fun regLabel() {
         val typed = Plates.normalize(plateEdit.text.toString())
@@ -370,7 +413,8 @@ class CaptureActivity : ComponentActivity() {
         if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판이나 전화번호를 찍어 주세요")
         // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
         val update = floating != null && (typed.isEmpty() || typed == floating)
-        val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update)
+        val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update,
+            asTyped = Triple(plateEdit.text.toString(), phoneEdit.text.toString(), kmEdit.text.toString()))
         if (err != null) { hintView.text = err; return }
         started = true
         toast(when {
