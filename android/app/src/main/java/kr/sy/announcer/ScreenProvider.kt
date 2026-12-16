@@ -22,6 +22,7 @@ class ScreenProvider : ContentProvider() {
             "hello" -> ps.onReader(true)
             "bye" -> ps.onReader(false)
             "intake" -> Intakes.onProgress(ctx, arg.orEmpty())
+            "dump" -> extras?.getByteArray("gz")?.let { Diag.save(ctx, arg.orEmpty().ifEmpty { "dump" }, it) }
             "screen" -> {
                 val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
                 val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)

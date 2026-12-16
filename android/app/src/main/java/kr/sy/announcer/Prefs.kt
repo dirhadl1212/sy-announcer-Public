@@ -119,6 +119,22 @@ class Prefs(ctx: Context) {
         get() = sp.getString("photoTpl", DEF_PHOTO) ?: DEF_PHOTO
         set(v) = sp.edit().putString("photoTpl", v).apply()
 
+    // ───── 카호스 화면 기록 (입고 자동화 문제 해결용) ─────
+    /** 기록을 올릴 GitHub 비공개 저장소 (예: dirhadl1212/sy-carhos-dumps) */
+    var diagRepo: String
+        get() = sp.getString("diagRepo", "dirhadl1212/sy-carhos-dumps") ?: ""
+        set(v) = sp.edit().putString("diagRepo", v.trim()).apply()
+    /** GitHub 토큰 (그 저장소 Contents 쓰기 권한만) */
+    var diagToken: String
+        get() = sp.getString("diagToken", "") ?: ""
+        set(v) = sp.edit().putString("diagToken", v.trim()).apply()
+    var diagRecord: Boolean
+        get() = sp.getBoolean("diagRec", false)
+        set(v) = sp.edit().putBoolean("diagRec", v).apply()
+    var diagStatus: String
+        get() = sp.getString("diagSt", "") ?: ""
+        set(v) = sp.edit().putString("diagSt", v).apply()
+
     var lastUpdateCheck: Long
         get() = sp.getLong("luc", 0L)
         set(v) = sp.edit().putLong("luc", v).apply()

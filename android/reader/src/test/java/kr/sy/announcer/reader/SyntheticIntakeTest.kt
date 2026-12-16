@@ -1,0 +1,89 @@
+package kr.sy.announcer.reader
+
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * 카호스 흐름을 손으로 만든 가짜 화면으로 검증 (실제 화면 기록이 모이면 traces/ 기록 재생 테스트가 더 정확함).
+ * 화면 글자는 Intake.kt 가 찾는 글자 그대로.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SyntheticIntakeTest {
+    private val svc = object : AccessibilityService() {
+        override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+        override fun onInterrupt() {}
+    }
+
+    private fun intake(fake: FakeCarhos, plate: String, phone: String, km: String, says: MutableList<String>, dumps: MutableList<String> = ArrayList()) =
+        Intake(svc, fake.pkg, plate, phone, km, "x.Main", null, false, report = { says.add(it) }, dump = { r, j -> dumps.add("$r:$j") })
+            .also { it.dev = fake }
+
+    // 신규 차량 + 신규 고객: 이름 칸에 카호스가 미리 넣어 둔 전화번호를 차 이름으로 덮어써야 함
+    private fun newCarScreens() = listOf(
+        /*0*/ screen("첫 화면") { text("진행상태"); text("의뢰일 기준"); button("차량번호 검색") },
+        /*1*/ screen("검색") { edit(hint = "차량번호 또는 전화번호"); button("검색") },
+        /*2*/ screen("검색 결과 없음") { edit(value = "12가3456"); button("검색"); button("등록하기"); text("검색 결과가 없어요") },
+        /*3*/ screen("새 정비") { button("입고완료"); text("12가3456"); text("기아 쏘렌토 (MQ4)"); text("차량 정보"); text("고객 정보"); text("미등록"); button("고객 등록"); button("주행거리 입력") },
+        /*4*/ screen("고객 목록") { edit(hint = "고객 검색"); button("신규 고객 추가") },
+        /*5*/ screen("고객 목록 검색") { edit(value = "01012345678"); text("\"01012345678\" 검색 결과가 없어요"); button("신규 고객 추가") },
+        /*6*/ screen("신규 고객") { text("거래처명"); text("이름"); edit(value = "01012345678"); text("전화번호"); edit(hint = "전화번호 입력"); button("등록") },
+        /*7*/ screen("새 정비(고객 연결됨)") { button("입고완료"); text("12가3456"); text("기아 쏘렌토 (MQ4)"); text("차량 정보"); text("고객 정보"); text("전화번호"); text("010-1234-5678"); button("주행거리 입력") },
+        /*8*/ screen("주행거리") { edit(hint = "주행거리"); button("저장") },
+        /*9*/ screen("입고 확인") { text("입고완료 하시겠어요?"); button("입고완료하기") },
+        /*10*/ screen("첫 화면(끝)") { text("진행상태"); text("의뢰일 기준"); button("차량번호 검색") },
+    )
+
+    @Test fun 신규차량_신규고객_등록() {
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2, "12가3456")
+            .rule(2, "click", "등록하기", 3)
+            .rule(3, "click", "고객 등록", 4)
+            .rule(4, "settext", "입력칸(고객 검색)", 5)
+            .rule(5, "click", "신규 고객 추가", 6)
+            .rule(6, "click", "등록", 7)
+            .rule(7, "click", "주행거리 입력", 8)
+            .rule(8, "click", "저장", 7)
+            .rule(7, "click", "입고완료", 9)
+            .rule(9, "click", "입고완료하기", 10)
+        val says = ArrayList<String>(); val dumps = ArrayList<String>()
+        val result = intake(fake, "12가3456", "01012345678", "54321", says, dumps).execute()
+        assertEquals("멈춤 — 기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n"), "ok", result)
+        assertTrue(fake.log.joinToString("\n"), fake.log.any { it.contains("← '쏘렌토3456'") })
+        assertTrue(fake.log.joinToString("\n"), fake.log.any { it.contains("← '54321'") })
+        assertEquals(10, fake.current)
+        // 잘 끝나도 기록은 넘김 (저장은 '화면 기록 모드'일 때만 — ReaderService가 거름)
+        assertEquals(1, dumps.size)
+        assertTrue(dumps[0].startsWith("ok:"))
+        // 그 기록을 그대로 재생해도 똑같이 끝나야 함 (traces/ 재생 테스트가 이렇게 돎)
+        val again = FakeCarhos.fromTrace(org.json.JSONObject(dumps[0].substringAfter(':')))
+        val r2 = intake(again, "12가3456", "01012345678", "54321", ArrayList()).execute()
+        assertEquals("재생 기록:\n" + again.log.joinToString("\n"), "ok", r2)
+    }
+
+    @Test fun 멈추면_화면_기록을_남김() {
+        // '등록하기'를 눌러도 새 정비 화면이 안 열리는 카호스 → 멈춤 + 기록
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2)
+        val says = ArrayList<String>(); val dumps = ArrayList<String>()
+        val result = intake(fake, "12가3456", "01012345678", "", says, dumps).execute()
+        assertEquals("stop", result)
+        assertEquals(1, dumps.size)
+        val j = org.json.JSONObject(dumps[0].substringAfter(':'))
+        assertEquals("stop", j.getString("result"))
+        assertTrue(j.getString("message").contains("새 정비 화면이 안 열림"))
+        assertTrue(j.getJSONArray("screens").length() >= 2)
+        // 기록 그대로 다시 재생하면 똑같이 멈춰야 함 (기록 재생 테스트가 제대로 도는지 확인)
+        val again = FakeCarhos.fromTrace(j)
+        val r2 = intake(again, "12가3456", "01012345678", "", ArrayList()).execute()
+        assertEquals("stop", r2)
+    }
+}

@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var linkView: TextView
     private lateinit var ipBox: LinearLayout
     private lateinit var helperBtn: Button
+    private lateinit var diagView: TextView
     private lateinit var batRow: TextView
     private lateinit var batBtn: Button
     private lateinit var ipView: TextView
@@ -257,6 +258,25 @@ class MainActivity : Activity() {
         col.addView(label("사진 문자 문구"))
         col.addView(edit(prefs.photoTemplate) { prefs.photoTemplate = it })
 
+        section("카호스 화면 기록 (자동 입고 문제 해결용)")
+        col.addView(small("자동 입고가 멈추면 그때 카호스 화면 구조와 누른 순서를 자동으로 기록합니다. 아래 GitHub 비공개 저장소와 토큰을 넣어 두면 바로 올라가서 스크린샷을 보내지 않아도 됩니다.\n'화면 기록 모드'를 켜 두면 카호스에서 처음 보는 화면마다, 그리고 잘 끝난 입고도 기록합니다 (테스트용으로 하루 정도만 켜 두세요)."))
+        col.addView(Switch(this).apply {
+            text = "화면 기록 모드"; textSize = 15f; isChecked = prefs.diagRecord
+            setOnCheckedChangeListener { _, b -> Diag.setRecording(this@MainActivity, b) }
+        }, lp(top = 6f))
+        col.addView(label("GitHub 저장소 (비공개)"))
+        col.addView(field(prefs.diagRepo, "예: dirhadl1212/sy-carhos-dumps") { prefs.diagRepo = it })
+        col.addView(label("GitHub 토큰"))
+        col.addView(field("", if (prefs.diagToken.isNotBlank()) "저장됨 (바꿀 때만 입력)" else "github_pat_…") { if (it.isNotBlank()) prefs.diagToken = it }.apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        })
+        diagView = small("")
+        col.addView(action("기록 지금 올리기") {
+            diagView.text = "올리는 중…"
+            Diag.upload(this) { m -> runOnUiThread { diagView.text = diagText(m) } }
+        }, lp(top = 8f, h = 44f))
+        col.addView(diagView)
+
         section("최근 방송")
         logView = small(Status.last.ifEmpty { "아직 방송한 기록이 없습니다." })
         col.addView(logView)
@@ -379,12 +399,18 @@ class MainActivity : Activity() {
             voiceView.text = "현재 음성: " + v.ifEmpty { "기본 음성" }
         }, 1500)
 
+        diagView.text = diagText(prefs.diagStatus)
+        if (prefs.diagRecord) Diag.setRecording(this, true)
+
         val t = prefs.targetPkg
         appView.text = if (t == null) "아직 차번호가 보이는 앱을 찾지 못했습니다. 카호스 앱에서 차량을 열면 자동으로 찾습니다."
         else "창을 띄우는 앱: ${appLabel(t)}"
 
         AnnounceService.start(this)
     }
+
+    private fun diagText(last: String) =
+        "휴대폰에 있는 기록: 안 올린 것 ${Diag.pending(this).size}개 · 올린 것 ${Diag.sentCount(this)}개" + if (last.isNotEmpty()) "\n$last" else ""
 
     private fun appLabel(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()

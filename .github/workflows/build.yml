@@ -24,8 +24,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TREE=$(git rev-parse HEAD:android)
-          APPTREE=$(git ls-tree HEAD android/ | grep -v $'\tandroid/caller$' | sha1sum | cut -c1-40)
+          # 테스트(src/test)만 바뀐 건 기기 앱과 상관없으므로 빼고 비교 → 테스트 추가로 기기에 업데이트가 가지 않음
+          TREE=$(git ls-tree -r HEAD android/ | grep -v '/src/test/' | sha1sum | cut -c1-40)
+          APPTREE=$(git ls-tree -r HEAD android/ | grep -v $'\tandroid/caller/' | grep -v '/src/test/' | sha1sum | cut -c1-40)
           echo "$TREE" > android-tree.txt
           echo "$APPTREE" > app-tree.txt
           PREV=$(gh release download --pattern android-tree.txt --output - 2>/dev/null || true)
@@ -44,6 +45,16 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # 카호스 입고 자동화 테스트 (가짜 카호스 화면·기록 재생). 실패하면 기기로 업데이트를 내보내지 않음
+      - name: 입고 자동화 테스트
+        if: env.ANDROID_SAME != '1' && env.CALLER_ONLY != '1'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :reader:testDebugUnitTest
+      - name: 테스트 실패 내용
+        if: failure()
+        run: find android/reader/build/test-results -name '*.xml' -exec grep -l '<failure' {} + | xargs -r cat | head -300
       - name: 태블릿·휴대폰 APK
         if: env.ANDROID_SAME != '1'
         working-directory: android

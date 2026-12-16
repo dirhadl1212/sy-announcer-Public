@@ -34,10 +34,48 @@ class ReaderService : AccessibilityService() {
             val pkg = i.getStringExtra("pkg").orEmpty()
             val plate = i.getStringExtra("plate").orEmpty()
             if (pkg.isEmpty() || (plate.isEmpty() && i.getStringExtra("phone").isNullOrEmpty() && i.getStringExtra("fallback").isNullOrEmpty())) return
-            Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty(), i.getStringExtra("launcher"), i.getStringExtra("fallback"), i.getBooleanExtra("update", false)) { msg ->
-                tell("intake", msg, null)
-            }.start()
+            Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty(), i.getStringExtra("launcher"), i.getStringExtra("fallback"), i.getBooleanExtra("update", false),
+                report = { msg -> tell("intake", msg, null) },
+                dump = { result, json ->
+                    // 멈추면 항상, 잘 끝났으면 '화면 기록 모드'일 때만 남김
+                    if (result != "ok" || recording()) sendDump("intake-$result", json)
+                }).start()
         }
+    }
+
+    // 성열카 매니저 → '화면 기록 모드' 켜기/끄기 (켜 두면 카호스의 새 화면마다 구조를 기록)
+    private val recordRcv = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val on = i.getBooleanExtra("on", false)
+            prefs().edit().putBoolean("rec", on).putString("recPkg", i.getStringExtra("pkg").orEmpty()).apply()
+            if (on) seen.clear()
+        }
+    }
+
+    private fun prefs() = getSharedPreferences("reader", Context.MODE_PRIVATE)
+    private fun recording() = prefs().getBoolean("rec", false)
+    /** 이번에 이미 기록한 화면 모양 (차만 다른 같은 화면은 한 번만) */
+    private val seen = HashSet<Int>()
+
+    /** 기록을 압축해 매니저로 넘김 (매니저가 저장하고 GitHub에 올림) */
+    private fun sendDump(kind: String, json: String) {
+        val gz = Snap.gzip(json)
+        if (gz.size > 900_000) return   // 너무 크면 못 넘김
+        tell("dump", "$kind-${Snap.stamp()}", Bundle().apply { putByteArray("gz", gz) })
+    }
+
+    /** 화면 기록 모드: 카호스의 처음 보는 화면이면 구조 저장 */
+    private fun record(root: AccessibilityNodeInfo, pkg: String) {
+        if (!recording()) return
+        val want = prefs().getString("recPkg", "").orEmpty()
+        if (want.isNotEmpty() && pkg != want) return
+        if (want.isEmpty() && !pkg.contains("carhos", true)) return
+        if (seen.size > 400) return
+        val sig = try { Snap.sig(root, digitsOff = true) } catch (_: Exception) { return }
+        if (!seen.add(sig)) return
+        val json = org.json.JSONObject().put("v", 1).put("kind", "screen").put("reader", Intake.version)
+            .put("time", Snap.stamp()).put("screens", org.json.JSONArray().put(Snap.screen(root))).toString()
+        sendDump("screen", json)
     }
 
     override fun onServiceConnected() {
@@ -45,6 +83,13 @@ class ReaderService : AccessibilityService() {
         val f = IntentFilter("kr.sy.announcer.reader.INTAKE")
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(intakeRcv, f, "kr.sy.announcer.permission.CALL", null, Context.RECEIVER_EXPORTED)
         else registerReceiver(intakeRcv, f, "kr.sy.announcer.permission.CALL", null)
+        val f2 = IntentFilter("kr.sy.announcer.reader.RECORD")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(recordRcv, f2, "kr.sy.announcer.permission.CALL", null, Context.RECEIVER_EXPORTED)
+        else registerReceiver(recordRcv, f2, "kr.sy.announcer.permission.CALL", null)
+        Intake.version = try {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        } catch (_: Exception) { 0L }
         tell("hello", "", null)
         dump()
     }
@@ -61,6 +106,7 @@ class ReaderService : AccessibilityService() {
 
     override fun onDestroy() {
         try { unregisterReceiver(intakeRcv) } catch (_: Exception) {}
+        try { unregisterReceiver(recordRcv) } catch (_: Exception) {}
         tell("bye", "", null)
         super.onDestroy()
     }
@@ -69,6 +115,7 @@ class ReaderService : AccessibilityService() {
         val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg in IGNORE) return
+        if (!Intake.running) try { record(root, pkg) } catch (_: Exception) {}
         val texts = ArrayList<String>()
         val sel = ArrayList<Boolean>()
         walk(root, false, texts, sel, intArrayOf(0), 0)
