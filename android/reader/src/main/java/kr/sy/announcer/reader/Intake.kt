@@ -51,6 +51,13 @@ class Intake(
         setText(edit, plate)
         val reg = waitNode(8000) { r -> exact(r, "등록하기") ?: exact(r, "신규 등록하기") }
             ?: throw Stop("'등록하기' 버튼이 안 나타남")
+        sleep(1200) // 아래 이력 목록이 뜰 때까지
+        // 검색 결과 아래에 예전 이력이 있으면 재방문 차량 (그래도 누르는 건 맨 위 '등록하기'뿐 — 예전 정비는 열지 않음)
+        val returning = root()?.let { r -> !hasText(r, "검색 결과가 없어요") && all(r).any { n ->
+            val t = n.text?.toString() ?: return@any false
+            !n.isEditable && !t.contains("신규 등록") && t.replace(" ", "").contains(plate)
+        } } == true
+        say(if (returning) "$plate 재방문 차량 — 새 정비로 등록" else "$plate 신규 차량 — 새로 등록")
         click(reg)
         val detail = waitNode(10000) { r -> dialogs(r); exact(r, "입고완료") ?: exact(r, "고객 등록") }
             ?: throw Stop("새 정비 화면이 안 열림")
@@ -58,8 +65,9 @@ class Intake(
         val snippet = texts(root() ?: detail).joinToString(" ")
 
         // 고객
-        if (phone.isNotEmpty() && hasText(root(), "미등록")) {
-            customer(snippet)
+        if (phone.isNotEmpty()) {
+            if (hasText(root(), "미등록")) customer(snippet, returning)
+            else if (customerHasNoPhone()) say("$plate 기존 고객에 전화번호가 없습니다. 전화번호(${prettyPhone(phone)})는 직접 넣어 주세요.")
         }
 
         // 주행거리
@@ -95,7 +103,14 @@ class Intake(
         throw Stop("카호스 첫 화면으로 못 돌아감")
     }
 
-    private fun customer(snippet: String) {
+    /** 고객 정보 칸의 '전화번호' 바로 뒤가 '-' 이면 번호 없는 고객 */
+    private fun customerHasNoPhone(): Boolean {
+        val t = root()?.let { texts(it).map { x -> x.trim() } } ?: return false
+        val i = t.indexOf("전화번호")
+        return i >= 0 && t.getOrNull(i + 1) == "-"
+    }
+
+    private fun customer(snippet: String, returning: Boolean) {
         click(exact(root(), "고객 등록") ?: return)
         waitNode(6000) { r -> exact(r, "신규 고객 추가") } ?: throw Stop("고객 목록 화면이 안 열림")
         val search = waitNode(3000) { editables(it).firstOrNull() } ?: throw Stop("고객 검색칸을 못 찾음")
@@ -106,9 +121,25 @@ class Intake(
             val t = n.text?.toString() ?: return@firstOrNull false
             !n.isEditable && (t.contains(pretty) || t.filter(Char::isDigit) == phone)
         } }
+        // 재방문 차량인데 전화번호로 못 찾으면: 번호 없이 이력만 있는 고객일 수 있음 → 차번호 뒤 4자리로 찾기 (예: 봉고3 7926)
+        var byPlate: AccessibilityNodeInfo? = null
+        if (row == null && returning) {
+            val last4 = plate.takeLast(4)
+            setText(editables(root() ?: return).firstOrNull() ?: return, last4)
+            sleep(1800)
+            val hits = root()?.let { r -> all(r).filter { n ->
+                val t = n.text?.toString() ?: return@filter false
+                !n.isEditable && t.replace(" ", "").endsWith(last4) && !t.contains("-")
+            } }.orEmpty()
+            if (hits.size == 1) byPlate = hits[0]
+            else if (hits.size > 1) say("$plate 뒤 4자리가 같은 고객이 여러 명이라 새 고객으로 등록합니다.")
+        }
         if (row != null) {
             say("$plate 기존 고객(${pretty}) 연결")
             click(row)
+        } else if (byPlate != null) {
+            say("$plate 기존 고객 '${byPlate.text}' 연결 (전화번호 ${pretty}는 직접 넣어 주세요)")
+            click(byPlate)
         } else {
             click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
             waitNode(6000) { r -> if (editables(r).size >= 2) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
