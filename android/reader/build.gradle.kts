@@ -14,7 +14,7 @@ android {
         applicationId = "kr.sy.announcer.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
+        versionCode = 8
         versionName = "2.0"
     }
 

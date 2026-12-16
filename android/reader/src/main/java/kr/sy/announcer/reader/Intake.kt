@@ -25,6 +25,7 @@ class Intake(
     private val km: String,      // 숫자만, 없으면 ""
     private val launcher: String?, // 카호스 첫 화면 이름 (성열카 매니저가 알려 줌)
     private val fallback: String?, // 못 찾으면 쓸 차번호 (플로팅 창의 차)
+    private val update: Boolean,   // true: 새 입고가 아니라 지금 열린 차 화면에 빈칸(전화·주행거리)만 채움
     private val say: (String) -> Unit,
 ) {
     companion object { @Volatile var running = false }
@@ -35,7 +36,10 @@ class Intake(
         if (running) { say("카호스 입고 처리 중입니다. 잠시만 기다려 주세요."); return }
         running = true
         thread(name = "intake") {
-            try { run(); say("✓ $plate 카호스 입고 등록 완료") }
+            try {
+                if (update) { runUpdate(); say("✓ $plate 카호스 정보 추가 완료") }
+                else { run(); say("✓ $plate 카호스 입고 등록 완료") }
+            }
             catch (e: Stop) { say("카호스 입고 멈춤: ${e.message}") }
             catch (e: Exception) { say("카호스 입고 오류: ${e.message}") }
             finally { running = false }
@@ -98,6 +102,48 @@ class Intake(
         waitNode(1500) { r -> exact(r, "확인") ?: exact(r, "입고완료하기") }?.let { click(it) }
     }
 
+    /** 이미 입고한 차: 열려 있는 그 차 화면에서 빈칸만 채움 (새 정비 만들지 않음) */
+    private fun runUpdate() {
+        say("$plate 카호스에 정보 추가 중…")
+        launch()
+        val r = waitNode(5000) { r -> if (hasText(r, plate) && (hasText(r, "고객 정보") || exact(r, "입고완료") != null || exact(r, "고객") != null)) r else null }
+            ?: throw Stop("카호스에서 $plate 화면이 열려 있지 않음 — 그 차를 열어 두고 다시 찍어 주세요")
+        val snippet = texts(r).joinToString(" ")
+        if (phone.isNotEmpty()) {
+            when {
+                hasText(root(), "미등록") -> customer(snippet, true)
+                customerHasNoPhone() -> addPhoneToExisting()
+                else -> say("$plate 에는 이미 고객 전화번호가 있어 그대로 둠")
+            }
+        }
+        if (km.isNotEmpty()) mileage()
+    }
+
+    /** 칸 이름(예: '전화번호') 바로 아래에 있는 입력칸 */
+    private fun fieldUnder(r: AccessibilityNodeInfo, label: String): AccessibilityNodeInfo? {
+        val lb = all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim()?.startsWith(label) == true } ?: return null
+        val lr = Rect(); lb.getBoundsInScreen(lr)
+        return editables(r).map { it to Rect().also { b -> it.getBoundsInScreen(b) } }
+            .filter { it.second.bottom > lr.top }
+            .minByOrNull { kotlin.math.abs(it.second.top - lr.bottom) }?.first
+    }
+
+    /** 화면 맨 아래쪽 버튼 누르기 (키보드를 내리고). 안 넘어가면 손가락으로 한 번 더 */
+    private fun clickBottom(text: String, stillHere: (AccessibilityNodeInfo) -> Boolean) {
+        root()?.let { r -> editables(r).forEach { it.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS) } }
+        sleep(250)
+        val r = root() ?: throw Stop("화면을 못 읽음")
+        val btn = all(r).filter { !it.isEditable && it.text?.toString()?.trim() == text }
+            .maxByOrNull { Rect().also { b -> it.getBoundsInScreen(b) }.top } ?: throw Stop("'$text' 버튼을 못 찾음")
+        click(btn)
+        if (waitNode(2500) { r2 -> if (!stillHere(r2)) r2 else null } == null) {
+            val b = Rect(); btn.getBoundsInScreen(b)
+            val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
+            svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+            sleep(600)
+        }
+    }
+
     /** 카호스를 앞으로 꺼내고, 첫 화면(목록)까지 뒤로 간 다음 검색 열기 */
     private fun goHomeAndOpenSearch() {
         launch()
@@ -133,10 +179,10 @@ class Intake(
             if (r != null) svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             say("$plate 기존 고객 수정 화면이 아님 — 전화번호($pretty)는 직접 넣어 주세요"); sleep(800); return
         }
-        val eds = editables(r)
-        val phoneEd = eds.firstOrNull { hintOf(it).contains("전화") } ?: eds[1]
+        val phoneEd = fieldUnder(r, "전화번호") ?: throw Stop("전화번호 칸을 못 찾음")
         setText(phoneEd, phone)   // 이름은 그대로 둠
-        click(exact(root(), "등록") ?: exact(root(), "저장") ?: throw Stop("고객 '등록' 버튼을 못 찾음"))
+        clickBottom(if (exact(root(), "등록") != null) "등록" else "저장") { r2 -> hasText(r2, "거래처명") &&
+            all(r2).none { it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
         val pick = waitNode(5000) { r2 -> all(r2).firstOrNull { !it.isEditable && it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
         if (pick != null) click(pick)
         waitNode(10000) { r2 -> dialogs(r2); exact(r2, "입고완료") } ?: throw Stop("고객 전화번호 저장 후 돌아오지 않음")
@@ -185,15 +231,12 @@ class Intake(
         } else {
             click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
             waitNode(6000) { r -> if (editables(r).size >= 2) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
-            val r = root() ?: throw Stop("화면을 못 읽음")
-            val eds = editables(r)
-            val nameEd = eds.firstOrNull { hintOf(it).contains("이름") } ?: eds[0]
-            val phoneEd = eds.firstOrNull { hintOf(it).contains("전화") } ?: eds[1]
             val name = CarName.contactName(snippet, plate) ?: plate
-            setText(nameEd, name)
-            setText(phoneEd, phone)
+            // 칸 이름 바로 아래 입력칸을 찾아 넣음 (이름 칸에 전화번호가 들어가지 않게)
+            fieldUnder(root() ?: throw Stop("화면을 못 읽음"), "이름")?.let { setText(it, name) } ?: throw Stop("이름 칸을 못 찾음")
+            fieldUnder(root() ?: throw Stop("화면을 못 읽음"), "전화번호")?.let { setText(it, phone) } ?: throw Stop("전화번호 칸을 못 찾음")
             say("$plate 신규 고객 '$name' ($pretty) 등록")
-            click(exact(root(), "등록") ?: throw Stop("'등록' 버튼을 못 찾음"))
+            clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
         }
         waitNode(10000) { r -> dialogs(r); exact(r, "입고완료") } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
         sleep(250)

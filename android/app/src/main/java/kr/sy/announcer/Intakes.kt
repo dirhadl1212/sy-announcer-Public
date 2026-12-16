@@ -15,7 +15,7 @@ object Intakes {
     @Volatile private var lastMsgAt = 0L
     private val main = Handler(Looper.getMainLooper())
 
-    fun start(ctx: Context, plate: String, phone: String, km: String, fallback: String? = null): String? {
+    fun start(ctx: Context, plate: String, phone: String, km: String, fallback: String? = null, update: Boolean = false): String? {
         val app = ctx.applicationContext
         val code = AccessKeeper.readerCode(app)
         if (code == null || code < AccessKeeper.READER_VERSION) {
@@ -32,7 +32,7 @@ object Intakes {
         app.sendBroadcast(Intent("kr.sy.announcer.reader.INTAKE").setPackage(AccessKeeper.READER_PKG)
             .putExtra("pkg", pkg).putExtra("plate", Plates.normalize(plate))
             .putExtra("phone", phone.filter(Char::isDigit)).putExtra("km", km.filter(Char::isDigit))
-            .putExtra("launcher", launch?.component?.className).putExtra("fallback", fallback),
+            .putExtra("launcher", launch?.component?.className).putExtra("fallback", fallback).putExtra("update", update),
             "kr.sy.announcer.permission.CALL")
         // 4초 안에 인식 앱이 아무 말이 없으면 알려 줌
         main.postDelayed({

@@ -263,7 +263,7 @@ class CaptureActivity : ComponentActivity() {
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
             hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}"
-            maybeAutoIntake()
+            maybeAutoIntake(phone != null && plate == null)
         } else {
             // 정비 사진: 플로팅 창의 차에 저장
             val p = repairPlate()
@@ -298,11 +298,18 @@ class CaptureActivity : ComponentActivity() {
     }
 
     /** 차번호·전화번호·주행거리가 다 모이면 바로 카호스 입고 등록 */
-    private fun maybeAutoIntake() {
+    private fun maybeAutoIntake(phoneOnly: Boolean) {
         val p = Plates.normalize(plateEdit.text.toString())
         val ph = phoneEdit.text.toString().filter(Char::isDigit)
         val km = kmEdit.text.toString().filter(Char::isDigit)
-        if (!started && Plates.isPlate(p) && Phones.isPhone(ph) && km.isNotEmpty()) registerIntake()
+        if (started) return
+        // 이미 입고한 차(플로팅 창)에 전화번호가 비어 있으면: 전화번호만 찍어도 바로 그 차에 채움
+        val floating = repairPlate()
+        val floatingPhone = try { PlateService.get(this).currentPhone } catch (_: Exception) { null }
+        if (phoneOnly && p.isEmpty() && floating != null && floatingPhone.isNullOrEmpty() && Phones.isPhone(ph)) {
+            return registerIntake()
+        }
+        if (Plates.isPlate(p) && Phones.isPhone(ph) && km.isNotEmpty()) registerIntake()
     }
 
     /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
@@ -326,10 +333,13 @@ class CaptureActivity : ComponentActivity() {
         // 차번호를 못 찍었으면: 전화번호로 카호스에서 찾고, 그래도 없으면 플로팅 창의 차
         val floating = repairPlate()
         if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판이나 전화번호를 찍어 주세요")
-        val err = Intakes.start(this, typed, phone, km, floating)
+        // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
+        val update = floating != null && (typed.isEmpty() || typed == floating)
+        val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update)
         if (err != null) { hintView.text = err; return }
         started = true
         toast(when {
+            update -> "${Plates.pretty(floating)} 카호스에 전화번호·주행거리를 채웁니다."
             typed.isNotEmpty() -> "${Plates.pretty(typed)} 카호스 입고 등록을 시작합니다."
             phone.isNotEmpty() -> "전화번호로 카호스에서 차를 찾아 입고 등록합니다."
             else -> "${Plates.pretty(floating)} (플로팅 창의 차) 카호스 입고 등록을 시작합니다."
