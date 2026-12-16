@@ -88,7 +88,9 @@ class Intake(
         val snippet = texts(root() ?: detail).joinToString(" ")
 
         // 고객
+        if (phone.isEmpty()) say("$plate 전화번호를 안 찍어서 고객 등록은 건너뜀")
         if (phone.isNotEmpty()) {
+            scrollToText("고객 정보")   // 화면 아래쪽에 있어서 안 보이면 내려서 확인
             if (hasText(root(), "미등록")) customer(snippet, returning)
             if (!hasText(root(), "미등록") && customerHasNoPhone()) addPhoneToExisting()
         }
@@ -97,7 +99,15 @@ class Intake(
         if (km.isNotEmpty()) mileage()
 
         // 입고완료
-        val done = waitNode(5000) { r -> dialogs(r); exact(r, "입고완료") } ?: throw Stop("'입고완료' 버튼을 못 찾음")
+        // 아래로 내려가 있으면 '입고완료' 버튼이 안 보이므로 위로 올려서 찾음
+        var done = waitNode(2500) { r -> dialogs(r); exact(r, "입고완료") }
+        for (i in 0 until 6) {
+            if (done != null) break
+            root()?.let { r -> all(r).firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) }
+            sleep(350)
+            done = root()?.let { exact(it, "입고완료") }
+        }
+        if (done == null) throw Stop("'입고완료' 버튼을 못 찾음")
         click(done)
         waitNode(1500) { r -> exact(r, "확인") ?: exact(r, "입고완료하기") }?.let { click(it) }
     }
@@ -110,6 +120,7 @@ class Intake(
             ?: throw Stop("카호스에서 $plate 화면이 열려 있지 않음 — 그 차를 열어 두고 다시 찍어 주세요")
         val snippet = texts(r).joinToString(" ")
         if (phone.isNotEmpty()) {
+            scrollToText("고객 정보")
             when {
                 hasText(root(), "미등록") -> customer(snippet, true)
                 customerHasNoPhone() -> addPhoneToExisting()
@@ -184,7 +195,7 @@ class Intake(
             all(r2).none { it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
         val pick = waitNode(5000) { r2 -> all(r2).firstOrNull { !it.isEditable && it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
         if (pick != null) click(pick)
-        waitNode(10000) { r2 -> dialogs(r2); exact(r2, "입고완료") } ?: throw Stop("고객 전화번호 저장 후 돌아오지 않음")
+        waitNode(10000) { r2 -> dialogs(r2); detail(r2) } ?: throw Stop("고객 전화번호 저장 후 돌아오지 않음")
         say("$plate 기존 고객에 전화번호 $pretty 추가")
         sleep(250)
     }
@@ -240,7 +251,7 @@ class Intake(
             say("$plate 신규 고객 '$name' ($pretty) 등록")
             clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
         }
-        waitNode(10000) { r -> dialogs(r); exact(r, "입고완료") } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
+        waitNode(10000) { r -> dialogs(r); detail(r) } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
         sleep(250)
     }
 
@@ -257,7 +268,7 @@ class Intake(
         val ed = waitNode(5000) { editables(it).firstOrNull() } ?: throw Stop("주행거리 입력칸이 안 열림")
         setText(ed, km)
         click(exact(root(), "저장") ?: throw Stop("주행거리 '저장' 버튼을 못 찾음"))
-        waitNode(6000) { r -> exact(r, "입고완료") } ?: throw Stop("주행거리 저장 후 돌아오지 않음")
+        waitNode(6000) { r -> detail(r) } ?: throw Stop("주행거리 저장 후 돌아오지 않음")
         sleep(250)
     }
 
@@ -367,6 +378,20 @@ class Intake(
         })
         if (!ok) throw Stop("'$t' 입력 실패")
         sleep(200)
+    }
+
+    /** 새 정비(차) 화면인지: 위쪽 버튼이든 아래쪽 고객·작업 정보든 하나라도 보이면 */
+    private fun detail(r: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        if (exact(r, "입고완료") != null || exact(r, "고객 정보") != null || exact(r, "작업 정보") != null ||
+            (exact(r, "고객") != null && exact(r, "차량 정보") != null)) r else null
+
+    /** 그 글자가 화면에 보일 때까지 아래로 내림 (최대 5번) */
+    private fun scrollToText(t: String) {
+        for (i in 0 until 5) {
+            val r = root() ?: return
+            if (exact(r, t) != null) return
+            scrollDown(r); sleep(350)
+        }
     }
 
     private fun scrollDown(r: AccessibilityNodeInfo) {
