@@ -342,7 +342,11 @@ class CaptureActivity : ComponentActivity() {
             else -> c } }.joinToString("")
         val unit = Regex("\\s*(?:km|KM|Km|kM|㎞)")
         val cands = ArrayList<Long>()
-        for (src in text.lines() + text.replace("\n", " ")) {
+        // 주행가능거리(남은 연료로 갈 수 있는 거리, 예: '주행가능거리 671 km')는 총 주행거리가 아님 → 뺌
+        val range = Regex("가능|잔여|남은|DTE|RANGE|Range|range")
+        val lines = text.lines()
+        for ((idx, src) in (lines + text.replace("\n", " ")).withIndex()) {
+            val prev = if (idx in 1 until lines.size) lines[idx - 1] else ""
             // 'km' 앞의 숫자 (띄어 읽힌 숫자 87 472 도 붙여서). 소수점 있는 건 구간거리(55.3 km)라 뺌
             val line = src.replace(Regex("[Kk][Mm]|㎞"), "km") // km 글자는 고치지 않게 먼저 표시
             val fixed = fix(line.replace("km", "\u0000")).replace("\u0000", "km")
@@ -351,6 +355,9 @@ class CaptureActivity : ComponentActivity() {
                 if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
                 val raw = m.value.replace(" ", "")
                 if (Regex("\\.\\d{1,2}$").containsMatchIn(raw)) return@forEach
+                // 바로 앞 글(같은 줄 앞 14자, 또는 윗줄)이 '주행가능거리'면 남은 거리라 뺌
+                val ctx = line.substring(maxOf(0, m.range.first - 14), m.range.first)
+                if (range.containsMatchIn(ctx) || (line.substring(0, m.range.first).isBlank() && range.containsMatchIn(prev))) return@forEach
                 raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
             }
         }

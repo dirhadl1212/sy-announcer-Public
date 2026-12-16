@@ -1,0 +1,25 @@
+# main에 올리기 전에 작업 브랜치에서 입고 자동화 테스트만 돌려 봄 (기기 업데이트 없음)
+name: test
+on:
+  push:
+    branches: ['claude/**']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: 입고 자동화 테스트
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :reader:testDebugUnitTest :app:compileReleaseKotlin
+      - name: 테스트 실패 내용
+        if: failure()
+        run: find android/reader/build/test-results -name '*.xml' -exec grep -l '<failure' {} + | xargs -r cat | head -300

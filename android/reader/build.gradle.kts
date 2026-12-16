@@ -14,7 +14,7 @@ android {
         applicationId = "kr.sy.announcer.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
+        versionCode = 14
         versionName = "2.0"
     }
 
@@ -36,4 +36,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { abortOnError = false; checkReleaseBuilds = false }
+    // 테스트: 휴대폰 없이 가짜 카호스 화면(기록 재생)으로 입고 자동화 검증 (./gradlew :reader:testDebugUnitTest)
+    testOptions { unitTests.isIncludeAndroidResources = false }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

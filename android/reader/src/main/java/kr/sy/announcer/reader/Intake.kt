@@ -1,12 +1,10 @@
 package kr.sy.announcer.reader
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.content.Intent
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
@@ -26,9 +24,26 @@ class Intake(
     private val launcher: String?, // 카호스 첫 화면 이름 (성열카 매니저가 알려 줌)
     private val fallback: String?, // 못 찾으면 쓸 차번호 (플로팅 창의 차)
     private val update: Boolean,   // true: 새 입고가 아니라 지금 열린 차 화면에 빈칸(전화·주행거리)만 채움
-    private val say: (String) -> Unit,
+    private val report: (String) -> Unit,
+    /** 멈추거나(항상) 끝나면(기록 모드일 때) 이번 입고 기록(JSON)을 넘김 */
+    private val dump: (result: String, json: String) -> Unit = { _, _ -> },
 ) {
-    companion object { @Volatile var running = false }
+    companion object {
+        @Volatile var running = false
+        /** 이 앱 버전 (기록에 남김) */
+        @Volatile var version = 0L
+    }
+
+    /** 화면 읽기·누르기를 하는 곳 (테스트에서는 가짜 화면으로 바꿈) */
+    internal var dev: Device = SvcDevice(svc)
+
+    private val trace = Trace(JSONObject().put("plate", plate).put("phone", phone).put("km", km)
+        .put("launcher", launcher ?: JSONObject.NULL).put("fallback", fallback ?: JSONObject.NULL).put("update", update).put("pkg", pkg))
+
+    private fun say(msg: String) { trace.say(msg); report(msg) }
+
+    /** 카호스에 이 차 정비 이력이 있는지 (있으면 '기존 고객 정보 수정', 없으면 '새 고객으로 등록') */
+    @Volatile private var hasHistory = false
 
     private class Stop(msg: String) : Exception(msg)
 
@@ -36,14 +51,22 @@ class Intake(
         if (running) { say("카호스 입고 처리 중입니다. 잠시만 기다려 주세요."); return }
         running = true
         thread(name = "intake") {
-            try {
-                if (update) { runUpdate(); say("✓ $plate 카호스 정보 추가 완료") }
-                else { run(); say("✓ $plate 카호스 입고 등록 완료") }
-            }
-            catch (e: Stop) { say("카호스 입고 멈춤: ${e.message}") }
-            catch (e: Exception) { say("카호스 입고 오류: ${e.message}") }
-            finally { running = false }
+            try { execute() } finally { running = false }
         }
+    }
+
+    /** 입고 처리 (끝날 때까지 기다림). 결과: "ok" / "stop" / "error" */
+    internal fun execute(): String {
+        val (result, msg) = try {
+            if (update) { runUpdate(); "ok" to "✓ $plate 카호스 정보 추가 완료" }
+            else { run(); "ok" to "✓ $plate 카호스 입고 등록 완료" }
+        }
+        catch (e: Stop) { "stop" to "카호스 입고 멈춤: ${e.message}" }
+        catch (e: Exception) { "error" to "카호스 입고 오류: ${e.message ?: e.javaClass.simpleName}" }
+        // 멈추면 그때 화면과 지금까지 누른 순서를 기록으로 남김 (스크린샷 대신)
+        try { dump(result, trace.json(root(), result, msg, version)) } catch (_: Exception) {}
+        say(if (result == "ok") msg else "$msg (화면 기록 저장됨)")
+        return result
     }
 
     // ───────── 순서 ─────────
@@ -80,6 +103,7 @@ class Intake(
         }
         val seen = waitNode(2000) { r -> if (hasText(r, "검색 결과가 없어요") || history(r)) r else null }
         val returning = seen != null && !hasText(seen, "검색 결과가 없어요")
+        hasHistory = returning
         say(if (returning) "$plate 재방문 차량 — 새 정비로 등록" else "$plate 신규 차량 — 새로 등록")
         click(reg)
         val detail = waitNode(10000) { r -> dialogs(r); exact(r, "입고완료") ?: exact(r, "고객 등록") }
@@ -103,7 +127,7 @@ class Intake(
         var done = waitNode(2500) { r -> dialogs(r); exact(r, "입고완료") }
         for (i in 0 until 6) {
             if (done != null) break
-            root()?.let { r -> all(r).firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) }
+            root()?.let { r -> all(r).firstOrNull { it.isScrollable }?.let { act(it, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) } }
             sleep(350)
             done = root()?.let { exact(it, "입고완료") }
         }
@@ -114,6 +138,7 @@ class Intake(
 
     /** 이미 입고한 차: 열려 있는 그 차 화면에서 빈칸만 채움 (새 정비 만들지 않음) */
     private fun runUpdate() {
+        hasHistory = true   // 이미 입고한 차 = 이력 있음
         say("$plate 카호스에 정보 추가 중…")
         launch()
         val r = waitNode(5000) { r -> if (hasText(r, plate) && (hasText(r, "고객 정보") || exact(r, "입고완료") != null || exact(r, "고객") != null)) r else null }
@@ -130,18 +155,41 @@ class Intake(
         if (km.isNotEmpty()) mileage()
     }
 
-    /** 칸 이름(예: '전화번호') 바로 아래에 있는 입력칸 */
+    /**
+     * 칸 이름(예: '전화번호')에 해당하는 입력칸.
+     *  1) 입력칸 자체의 안내 글(예: '전화번호 입력')에 칸 이름이 있으면 그 칸
+     *  2) 칸 이름 글자(글자·설명 어느 쪽이든)를 찾아 그 바로 아래 입력칸
+     *  3) 그래도 없으면 화면 순서 (고객 등록 화면: 이름이 첫째, 전화번호가 둘째 칸)
+     */
     private fun fieldUnder(r: AccessibilityNodeInfo, label: String): AccessibilityNodeInfo? {
-        val lb = all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim()?.startsWith(label) == true } ?: return null
-        val lr = Rect(); lb.getBoundsInScreen(lr)
-        return editables(r).map { it to Rect().also { b -> it.getBoundsInScreen(b) } }
-            .filter { it.second.bottom > lr.top }
-            .minByOrNull { kotlin.math.abs(it.second.top - lr.bottom) }?.first
+        val eds = editables(r).map { it to Rect().also { b -> it.getBoundsInScreen(b) } }.sortedBy { it.second.top }
+        if (eds.isEmpty()) return null
+        val key = label.replace(" ", "")
+        eds.firstOrNull { (n, _) -> hintsOf(n).any { it.startsWith(key) } }?.let { return it.first }
+        val lb = all(r).firstOrNull { n -> !n.isEditable &&
+            listOfNotNull(n.text, n.contentDescription).any { it.toString().replace(" ", "").startsWith(key) } }
+        if (lb != null) {
+            val lr = Rect(); lb.getBoundsInScreen(lr)
+            eds.filter { it.second.top >= lr.top - 10 && it.second.bottom > lr.bottom - 10 }
+                .minByOrNull { kotlin.math.abs(it.second.top - lr.bottom) }?.let { return it.first }
+        }
+        return when (key) { "이름" -> eds.getOrNull(0)?.first; "전화번호" -> eds.getOrNull(1)?.first; else -> null }
     }
+
+    /** 입력칸의 안내 글들 (띄어쓰기 뺌). 글자가 비어 안내 글이 보이는 칸이면 그 글도 */
+    private fun hintsOf(n: AccessibilityNodeInfo): List<String> {
+        val out = listOfNotNull(n.hintText, n.contentDescription).map { it.toString() }.toMutableList()
+        if (n.isShowingHintText) n.text?.let { out.add(it.toString()) }
+        return out.map { it.replace(" ", "") }.filter { it.isNotEmpty() }
+    }
+
+    /** 입력칸에 지금 들어 있는 글 (안내 글만 보이면 빈칸) */
+    private fun valueOf(n: AccessibilityNodeInfo?): String =
+        if (n == null || n.isShowingHintText) "" else n.text?.toString()?.trim().orEmpty()
 
     /** 화면 맨 아래쪽 버튼 누르기 (키보드를 내리고). 안 넘어가면 손가락으로 한 번 더 */
     private fun clickBottom(text: String, stillHere: (AccessibilityNodeInfo) -> Boolean) {
-        root()?.let { r -> editables(r).forEach { it.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS) } }
+        root()?.let { r -> editables(r).forEach { act(it, AccessibilityNodeInfo.ACTION_CLEAR_FOCUS) } }
         sleep(250)
         val r = root() ?: throw Stop("화면을 못 읽음")
         val btn = all(r).filter { !it.isEditable && it.text?.toString()?.trim() == text }
@@ -149,8 +197,7 @@ class Intake(
         click(btn)
         if (waitNode(2500) { r2 -> if (!stillHere(r2)) r2 else null } == null) {
             val b = Rect(); btn.getBoundsInScreen(b)
-            val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
-            svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+            tap(b.exactCenterX(), b.exactCenterY(), 60)
             sleep(600)
         }
     }
@@ -173,7 +220,7 @@ class Intake(
                 waitNode(4000) { if (isSearchPage(it)) it else null } ?: throw Stop("검색 화면이 안 열림")
                 return
             }
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            back()
         }
         throw Stop("카호스 첫 화면으로 못 돌아감")
     }
@@ -187,7 +234,7 @@ class Intake(
         val r = waitNode(6000) { r -> if (exact(r, "신규 고객 추가") != null || editables(r).size >= 2) r else null }
         if (r == null || exact(r, "신규 고객 추가") != null) {
             // 고객 목록이 열리면 건드리지 않고 돌아감
-            if (r != null) svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            if (r != null) back()
             say("$plate 기존 고객 수정 화면이 아님 — 전화번호($pretty)는 직접 넣어 주세요"); sleep(800); return
         }
         setField("전화번호", phone, digits = true)   // 이름은 그대로 둠
@@ -213,9 +260,15 @@ class Intake(
         val search = waitNode(3000) { editables(it).firstOrNull() } ?: throw Stop("고객 검색칸을 못 찾음")
         setText(search, phone)
         val pretty = prettyPhone(phone)
+        // 기존 고객 줄: 검색칸 아래에 '010-1234-5678' 처럼 하이픈 넣어 보이는 번호.
+        // 검색칸 안 글자(01012345678)나 '신규 고객으로 추가' 같은 안내 줄은 고객이 아님
+        // (예전에는 이걸 기존 고객으로 알고 눌러서, 이름 칸에 전화번호가 채워진 신규 고객 화면에서 멈췄음)
+        val searchBottom = Rect().also { search.getBoundsInScreen(it) }.bottom
         val row = waitNode(2500) { r -> all(r).firstOrNull { n ->
             val t = n.text?.toString() ?: return@firstOrNull false
-            !n.isEditable && (t.contains(pretty) || t.filter(Char::isDigit) == phone)
+            val b = Rect(); n.getBoundsInScreen(b)
+            !n.isEditable && t.contains(pretty) && b.top >= searchBottom - 5 &&
+                !t.contains("신규") && !t.contains("추가") && !t.contains("\"") && !t.contains("'")
         } }
         // 재방문 차량인데 전화번호로 못 찾으면: 번호 없이 이력만 있는 고객일 수 있음 → 차번호 뒤 4자리로 찾기 (예: 봉고3 7926)
         var byPlate: AccessibilityNodeInfo? = null
@@ -240,19 +293,37 @@ class Intake(
             click(byPlate)
         } else {
             click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
-            waitNode(6000) { r -> if (editables(r).size >= 2) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
-            val name = CarName.contactName(snippet, plate) ?: plate
-            // 칸 이름 바로 아래 입력칸을 찾아 넣음 (이름 칸에 전화번호가 들어가지 않게)
-            setField("이름", name, digits = false)
-            setField("전화번호", phone, digits = true)
-            // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
-            val nameNow = root()?.let { fieldUnder(it, "이름") }?.text?.toString()?.trim()
-            if (nameNow != name) setField("이름", name, digits = false)
-            say("$plate 신규 고객 '$name' ($pretty) 등록")
-            clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
+            waitNode(6000) { r -> if (isCustomerForm(r)) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
+            fillNewCustomer(snippet)
+        }
+        // 기존 고객을 눌렀는데 신규 고객 입력 화면이 열렸으면 (카호스가 검색어를 이름 칸에 넣어 둠) 그대로 채워서 등록
+        val back = waitNode(4000) { r -> dialogs(r); detail(r) ?: if (isCustomerForm(r)) r else null }
+        if (back != null && detail(back) == null && isCustomerForm(back)) {
+            say("$plate 고객 입력 화면이 열려 새 고객으로 등록합니다")
+            fillNewCustomer(snippet)
         }
         waitNode(10000) { r -> dialogs(r); detail(r) } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
         sleep(250)
+    }
+
+    /** 신규 고객(고객 등록) 입력 화면인지: '거래처명' 칸 이름과 입력칸 두 개 이상 */
+    private fun isCustomerForm(r: AccessibilityNodeInfo) =
+        editables(r).size >= 2 && hasText(r, "거래처명") && !hasText(r, "신규 고객 추가")
+
+    /** 신규 고객 화면 채우고 등록: 이름 = 차종+뒤4자리, 전화번호 */
+    private fun fillNewCustomer(snippet: String) {
+        val pretty = prettyPhone(phone)
+        val name = CarName.contactName(snippet, plate) ?: plate
+        // 카호스가 검색한 전화번호를 이름 칸에 미리 채워 두므로 이름은 반드시 덮어씀
+        setField("이름", name, digits = false)
+        setField("전화번호", phone, digits = true)
+        // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
+        if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) setField("이름", name, digits = false)
+        if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) throw Stop("이름 칸이 '$name' 로 안 바뀜 (${fieldsSummary()})")
+        // 새 고객 화면은 '등록', 기존 고객 수정 화면은 '저장' 버튼
+        val btn = if (exact(root(), "등록") != null) "등록" else "저장"
+        say("$plate 고객 '$name' ($pretty) $btn")
+        clickBottom(btn) { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "새 고객으로") && !hasText(r2, "신규 고객으로") }
     }
 
     private fun mileage() {
@@ -272,11 +343,19 @@ class Intake(
         sleep(250)
     }
 
-    /** 중간에 뜨는 물음 처리: 차주 변경은 항상 '기존 고객 정보 수정' */
+    /**
+     * 중간에 뜨는 물음 처리 ('차량 주인이 바뀌었나요?' 등):
+     *  이 차 이력이 있으면 '기존 고객 정보 수정', 이력이 없으면 '새 고객으로 등록'
+     */
     private fun dialogs(r: AccessibilityNodeInfo) {
-        // 차주 변경·같은 번호 고객 물음: 항상 '기존 고객 정보 수정(하기)'
-        all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim()?.startsWith("기존 고객 정보 수정") == true }
-            ?.let { click(it) }
+        val nodes = all(r).filter { !it.isEditable }
+        fun find(p: String) = nodes.firstOrNull { n ->
+            listOfNotNull(n.text, n.contentDescription).any { it.toString().trim().startsWith(p) }
+        }
+        val edit = find("기존 고객 정보 수정") ?: return
+        val asNew = find("새 고객으로 등록") ?: find("신규 고객으로 등록")
+        if (!hasHistory && asNew != null) { say("$plate 이력이 없어 새 고객으로 등록"); click(asNew) }
+        else click(edit)
     }
 
     // ───────── 화면 판별 ─────────
@@ -289,14 +368,23 @@ class Intake(
 
     // ───────── 도구 ─────────
 
-    private fun root(): AccessibilityNodeInfo? = try { svc.rootInActiveWindow } catch (_: Exception) { null }
+    private fun root(): AccessibilityNodeInfo? = try { dev.root() } catch (_: Exception) { null }
 
     private fun launch() {
-        val i = svc.packageManager.getLaunchIntentForPackage(pkg)
-            ?: launcher?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(pkg, it) }
-            ?: throw Stop("카호스 앱을 찾지 못함")
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        try { svc.startActivity(i) } catch (e: Exception) { throw Stop("카호스 앱을 열지 못함") }
+        trace.global(root(), "launch")
+        if (!dev.launch(pkg, launcher)) throw Stop("카호스 앱을 찾지 못함")
+    }
+
+    private fun back() { trace.global(root(), "back"); dev.back() }
+
+    private fun tap(x: Float, y: Float, ms: Long) { trace.global(root(), "tap", x, y); dev.tap(x, y, ms) }
+
+    /** 칸에 동작 하나 (기록에 남김) */
+    private fun act(n: AccessibilityNodeInfo, action: Int, args: Bundle? = null): Boolean {
+        val idx = trace.screen(root())
+        val ok = try { if (args == null) n.performAction(action) else n.performAction(action, args) } catch (_: Exception) { false }
+        trace.act(idx, n, action, args, ok)
+        return ok
     }
 
     private fun all(r: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
@@ -326,8 +414,8 @@ class Intake(
     private fun hintOf(n: AccessibilityNodeInfo) = (n.hintText ?: n.text ?: "").toString()
 
     private fun waitNode(ms: Long, find: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        val until = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < until) {
+        val until = dev.now() + ms
+        while (dev.now() < until) {
             root()?.let { r -> find(r)?.let { return it } }
             sleep(150)
         }
@@ -337,43 +425,76 @@ class Intake(
     private fun click(n: AccessibilityNodeInfo) {
         var c: AccessibilityNodeInfo? = n
         while (c != null && !c.isClickable) c = c.parent
-        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { sleep(300); return }
+        if (c != null && act(c, AccessibilityNodeInfo.ACTION_CLICK)) { sleep(300); return }
         // 누르기 안 되는 화면이면 손가락으로 톡
         val b = Rect(); n.getBoundsInScreen(b)
-        val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
-        svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+        tap(b.exactCenterX(), b.exactCenterY(), 60)
         sleep(400)
     }
 
     /**
-     * 칸 이름 아래 입력칸에 확실히 넣기:
-     *  그 칸 왼쪽 끝을 손가락으로 톡 (플로팅 창에 가리지 않게) → 그 칸에 넣기 → 들어갔는지 읽어서 확인, 안 됐으면 다시
+     * 칸 이름에 해당하는 입력칸에 확실히 넣기. 넣을 때마다 다시 읽어서 확인하고, 안 됐으면 다른 방법으로:
+     *  1) 그 칸을 눌러 입력 상태로 만든 뒤 글 넣기
+     *  2) 그 칸 왼쪽 끝을 손가락으로 톡 (플로팅 창에 가리지 않게) → 글 넣기
+     *  3) 톡 → 칸 안의 글 모두 선택 → 붙여넣기 (글 넣기가 안 먹히는 칸용)
+     * (카호스는 고객 검색에 쓴 전화번호를 새 고객 이름 칸에 미리 채워 두므로, 이름 칸은 반드시 덮어써야 함)
      */
     private fun setField(label: String, value: String, digits: Boolean) {
-        repeat(3) {
-            val r = root() ?: throw Stop("화면을 못 읽음")
-            val n = fieldUnder(r, label) ?: throw Stop("'$label' 칸을 못 찾음")
-            val b = Rect(); n.getBoundsInScreen(b)
-            val path = Path().apply { moveTo(b.left + 30f, b.exactCenterY()) }
-            svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null)
-            sleep(350)
-            val n2 = root()?.let { fieldUnder(it, label) } ?: n
-            n2.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            n2.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
-            })
-            sleep(350)
-            val now = root()?.let { fieldUnder(it, label) }?.text?.toString()?.trim().orEmpty()
-            val ok = if (digits) now.filter(Char::isDigit) == value else now == value
-            if (ok) return
+        fun ok() = valueOf(root()?.let { fieldUnder(it, label) }).let { now ->
+            if (digits) now.filter(Char::isDigit) == value else now == value
         }
-        throw Stop("'$label' 칸에 '$value' 입력이 안 됨")
+        for (way in 0 until 3) {
+            val r = root() ?: throw Stop("화면을 못 읽음")
+            val n = fieldUnder(r, label) ?: throw Stop("'$label' 칸을 못 찾음 (${fieldsSummary()})")
+            if (way == 0) {
+                act(n, AccessibilityNodeInfo.ACTION_CLICK)
+            } else {
+                val b = Rect(); n.getBoundsInScreen(b)
+                tap(b.left + 30f, b.exactCenterY(), 50)
+            }
+            sleep(400)
+            val n2 = root()?.let { fieldUnder(it, label) } ?: n
+            act(n2, AccessibilityNodeInfo.ACTION_FOCUS)
+            if (way < 2) {
+                act(n2, AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+                })
+            } else {
+                paste(n2, value)
+            }
+            sleep(400)
+            if (ok()) return
+        }
+        throw Stop("'$label' 칸에 '$value' 입력이 안 됨 (${fieldsSummary()})")
+    }
+
+    /** 칸 안의 글을 모두 골라 클립보드 글로 바꿈 */
+    private fun paste(n: AccessibilityNodeInfo, value: String) {
+        try {
+            dev.clip(value)
+            val len = valueOf(n).length.coerceAtLeast(n.text?.length ?: 0)
+            act(n, AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+            })
+            sleep(150)
+            act(n, AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: Exception) {}
+    }
+
+    /** 멈췄을 때 알림에 보여 줄 입력칸 요약 (어느 칸에 뭐가 들어 있는지) */
+    private fun fieldsSummary(): String {
+        val r = root() ?: return "화면 없음"
+        return editables(r).take(4).mapIndexed { i, n ->
+            val h = (n.hintText ?: n.contentDescription)?.toString()?.take(10).orEmpty()
+            "${i + 1}번 칸${if (h.isNotEmpty()) "($h)" else ""}='${valueOf(n).take(14)}'"
+        }.joinToString(", ").ifEmpty { "입력칸 없음" }
     }
 
     private fun setText(n: AccessibilityNodeInfo, t: String) {
-        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        val ok = n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+        act(n, AccessibilityNodeInfo.ACTION_FOCUS)
+        act(n, AccessibilityNodeInfo.ACTION_CLICK)
+        val ok = act(n, AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t)
         })
         if (!ok) throw Stop("'$t' 입력 실패")
@@ -395,7 +516,7 @@ class Intake(
     }
 
     private fun scrollDown(r: AccessibilityNodeInfo) {
-        all(r).firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        all(r).firstOrNull { it.isScrollable }?.let { act(it, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
     }
 
     private fun prettyPhone(d: String) = when (d.length) {
@@ -404,5 +525,5 @@ class Intake(
         else -> d
     }
 
-    private fun sleep(ms: Long) = Thread.sleep(ms)
+    private fun sleep(ms: Long) = dev.sleep(ms)
 }
