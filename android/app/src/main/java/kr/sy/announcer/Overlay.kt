@@ -82,13 +82,11 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     private val checkBtn = bigButton("작업장 호출 (점검 안내)", Color.parseColor("#B35C00"))
     // 정비 사진 문자: 어느 기기에서 눌러도 휴대폰(카호스 로그인·문자 발송 담당)에서 나감
     private val photoBtn = bigButton("📷 정비 사진 문자", Color.parseColor("#1F5FA8"))
-    // 휴대폰: 정비 사진 찍기 (성열카 매니저 카메라 → 차번호별 보관)
-    private val shootBtn = bigButton("📸 정비 사진 찍기", Color.parseColor("#0B7285")).apply {
-        visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
-    }
-    // 휴대폰: 카메라로 입고 (번호판·계기판·전화번호 찍기 → 카호스 앱에 자동 등록)
-    private val intakeBtn = bigButton("🚗 카메라 입고 등록", Color.parseColor("#5F3DC4")).apply {
-        visibility = if (Contact.isPhone(svc)) View.VISIBLE else View.GONE
+    // 휴대폰: 카메라 하나 (입고 사진은 카호스 자동 입고, 그 밖은 정비 사진으로 이 차에 저장) — 사진 문자 버튼과 한 줄
+    private val camBtn = bigButton("📸 카메라", Color.parseColor("#0B7285"))
+    private val photoRow = LinearLayout(svc).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
     }
     // 못 받은 손님 +1: 차번호와 상관없이 개수만 셈 (기록은 휴대폰 도우미)
     private val missBtn = Button(svc).apply {
@@ -131,7 +129,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
         addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
-        addView(doneBtn); addView(checkBtn); addView(intakeBtn); addView(shootBtn); addView(photoBtn); addView(missBtn); addView(stopBtn); addView(logView)
+        addView(doneBtn); addView(checkBtn); addView(photoRow); addView(missBtn); addView(stopBtn); addView(logView)
     }
 
     private var attached = false
@@ -158,8 +156,16 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         callBtn.setOnClickListener { svc.callCustomer() }
         smsBtn.setOnClickListener { svc.smsCustomer() }
         photoBtn.setOnClickListener { svc.photoCustomer() }
-        shootBtn.setOnClickListener { CaptureActivity.open(svc, svc.currentPlate) }
-        intakeBtn.setOnClickListener { CaptureActivity.open(svc, null, intake = true) }
+        camBtn.setOnClickListener { CaptureActivity.open(svc) }
+        // 휴대폰: [📸 카메라][📷 사진 문자] 한 줄, 태블릿: 사진 문자만
+        photoRow.removeAllViews()
+        if (Contact.isPhone(svc)) {
+            camBtn.layoutParams = LinearLayout.LayoutParams(0, dp(52f), 1f).apply { topMargin = dp(8f); rightMargin = dp(6f) }
+            photoBtn.layoutParams = LinearLayout.LayoutParams(0, dp(52f), 1f).apply { topMargin = dp(8f) }
+            photoBtn.text = "📷 사진 문자"
+            photoRow.addView(camBtn)
+        }
+        photoRow.addView(photoBtn)
         missBtn.setOnClickListener {
             logView.text = "못 받은 손님 기록 중…"
             Contact.missed(svc)
