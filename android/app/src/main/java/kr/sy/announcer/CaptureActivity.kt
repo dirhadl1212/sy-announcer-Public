@@ -44,6 +44,8 @@ import java.io.File
  */
 class CaptureActivity : ComponentActivity() {
     companion object {
+        // 카메라를 닫았다 다시 열어도 찍어 둔 입고 정보 유지 (30분, 등록하면 비움)
+        private var keepPlate = ""; private var keepPhone = ""; private var keepKm = ""; private var keepAt = 0L
         fun open(ctx: Context) {
             ctx.startActivity(Intent(ctx, CaptureActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -73,6 +75,9 @@ class CaptureActivity : ComponentActivity() {
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
     /** 정비 사진을 붙일 차 = 플로팅 창에 잡힌 차 */
+    /** 정비 사진·보내기 대상: 이번에 번호판을 찍었으면 그 차, 아니면 플로팅 창의 차 */
+    private fun target(): String? = Plates.normalize(plateEdit.text.toString()).takeIf { Plates.isPlate(it) } ?: repairPlate()
+
     private fun repairPlate(): String? = try {
         PlateService.get(this).currentPlate?.let(Plates::normalize)?.takeIf { Plates.isPlate(it) }
     } catch (_: Exception) { null }
@@ -134,7 +139,7 @@ class CaptureActivity : ComponentActivity() {
             text = "마지막\n지우기"; textSize = 13f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
             background = round(Color.parseColor("#5B6773"), 10f)
             setOnClickListener {
-                val p = repairPlate() ?: return@setOnClickListener
+                val p = target() ?: return@setOnClickListener
                 if (LocalPhotos.deleteLast(this@CaptureActivity, p)) toast("마지막 정비 사진을 지웠습니다")
                 refresh()
             }
@@ -194,6 +199,11 @@ class CaptureActivity : ComponentActivity() {
         }
 
         setContentView(root)
+        if (System.currentTimeMillis() - keepAt < 30 * 60_000L && (keepPlate + keepPhone + keepKm).isNotEmpty()) {
+            plateEdit.setText(keepPlate); phoneEdit.setText(keepPhone); kmEdit.setText(keepKm)
+            intakeBox.visibility = View.VISIBLE
+            regLabel()
+        }
         refresh()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
@@ -265,9 +275,14 @@ class CaptureActivity : ComponentActivity() {
             intakeBox.visibility = View.VISIBLE
             hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}"
             regLabel()
+        } else if (Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000").containsMatchIn(text)) {
+            // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
+            tmp.delete()
+            intakeBox.visibility = View.VISIBLE
+            hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요."
         } else {
             // 정비 사진: 플로팅 창의 차에 저장
-            val p = repairPlate()
+            val p = target()
             if (p == null) { tmp.delete(); toast("플로팅 창에 차번호가 없어 정비 사진을 저장하지 못했습니다"); return }
             val dst = LocalPhotos.newFile(this, p)
             if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
@@ -278,21 +293,21 @@ class CaptureActivity : ComponentActivity() {
 
     /** 휴대폰 번호: 글자 인식이 헷갈리는 글자(O→0, l→1, S→5 …)를 고치고, 띄어쓰기·하이픈 무시하고 찾음 */
     private fun findPhone(text: String): String? {
-        fun fix(t: String) = t.map { c -> when (c) {
-            'O', 'o', 'D', 'Q', 'ㅇ', '〇' -> '0'; 'I', 'l', '|', '!', 'i', 'L', 'ㅣ', '/' -> '1'
-            'S', 's' -> '5'; 'B' -> '8'; 'Z', 'z' -> '2'; 'G', 'b' -> '6'; 'g', 'q' -> '9'; 'T' -> '7'; 'A' -> '4'
-            else -> c } }.joinToString("")
+        // 숫자 옆에 붙은 O·I·l 만 0·1로 고침 (그 밖의 글자는 그대로 → 엉뚱한 번호를 만들지 않음)
+        fun fix(t: String) = t.replace(Regex("(?<=[0-9\\s-])[Oo](?=[0-9\\s-])|^[Oo](?=[0-9])"), "0")
+            .replace(Regex("(?<=[0-9\\s-])[Il|](?=[0-9\\s-])"), "1")
         val re = Regex("01[016789]\\d{7,8}")
-        val lines = text.lines() + text.replace("\n", " ")
         val found = ArrayList<String>()
-        for (line in lines) {
-            // 숫자 사이의 띄어쓰기·하이픈·점 제거 (한 줄 안에서만)
-            val compact = fix(line).replace(Regex("(?<=[0-9])[\\s\\-.·,_~)(]+(?=[0-9])"), "")
+        for (line in text.lines()) {
+            // 숫자 사이의 띄어쓰기·하이픈·점은 무시 (한 줄 안에서만)
+            val compact = fix(line).replace(Regex("(?<=[0-9])[\\s\\-.·]+(?=[0-9])"), "")
             re.findAll(compact).forEach { m ->
                 val d = m.value
-                // 010은 11자리여야 함
-                val ok = if (d.startsWith("010")) d.length == 11 else d.length in 10..11
-                if (ok) found.add(d) else if (d.startsWith("010") && d.length > 11) found.add(d.take(11))
+                // 진짜 숫자가 충분히 있어야 함 (사진 속 무늬를 번호로 읽지 않게)
+                if (line.count(Char::isDigit) < 9) return@forEach
+                // 010-XXXX-XXXX: 11자리, 가운데 첫 숫자는 2~9
+                val ok = if (d.startsWith("010")) d.length == 11 && d[3] in '2'..'9' else d.length in 10..11 && d[3] != '0'
+                if (ok) found.add(d)
             }
         }
         return found.firstOrNull { it.startsWith("010") } ?: found.firstOrNull()
@@ -363,10 +378,12 @@ class CaptureActivity : ComponentActivity() {
     // ───────── 정비 사진 보내기 ─────────
 
     private fun sendNow() {
-        val p = repairPlate() ?: return toast("플로팅 창에 차번호가 없습니다")
+        val p = target() ?: return toast("차번호가 없습니다 (번호판을 찍거나 카호스에서 차를 열어 주세요)")
         if (LocalPhotos.count(this, p) == 0) return toast("${Plates.pretty(p)} 정비 사진이 없습니다")
         val ps = try { PlateService.get(this) } catch (_: Exception) { null }
-        Contact.photo(this, p, ps?.currentPhone.orEmpty())
+        val ph = if (ps?.currentPlate?.let(Plates::normalize) == p) ps.currentPhone.orEmpty()
+            else phoneEdit.text.toString().filter(Char::isDigit)
+        Contact.photo(this, p, ph)
         toast("${Plates.pretty(p)} 정비 사진 문자를 보냅니다")
         finish()
     }
@@ -384,8 +401,14 @@ class CaptureActivity : ComponentActivity() {
             })
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (!started) { keepPlate = plateEdit.text.toString(); keepPhone = phoneEdit.text.toString(); keepKm = kmEdit.text.toString(); keepAt = System.currentTimeMillis() }
+        else { keepPlate = ""; keepPhone = ""; keepKm = ""; keepAt = 0 }
+    }
+
     private fun refresh() {
-        val p = repairPlate()
+        val p = target()
         repairView.text = if (p == null) "정비 사진: 플로팅 창에 차번호 없음"
             else "정비 사진 → ${Plates.pretty(p)}  (${LocalPhotos.count(this, p)}장)"
     }
