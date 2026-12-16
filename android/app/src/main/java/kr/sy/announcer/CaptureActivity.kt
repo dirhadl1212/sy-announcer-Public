@@ -291,8 +291,17 @@ class CaptureActivity : ComponentActivity() {
             // 입고용 사진: 글자만 쓰고 지움
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
-            hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}"
+            hintView.text = "입고 정보 읽음: ${got.joinToString(", ")}" + nextHint()
             regLabel()
+            // 계기판을 가까이(줌) 찍은 다음 번호판을 그 줌 그대로 찍으면 번호판이 화면을 벗어나 못 읽음 → 줌·초점 원래대로
+            resetZoom()
+        } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
+            Regex("[$PLATE_HANGUL]\\s?\\d{4}(?!\\d)|(?<!\\d)\\d{2,3}\\s?[$PLATE_HANGUL](?![가-힣])").containsMatchIn(text)) {
+            // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
+            tmp.delete()
+            resetZoom()
+            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요."
+            return
         } else if (Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000").containsMatchIn(text)) {
             // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
             tmp.delete()
@@ -367,6 +376,22 @@ class CaptureActivity : ComponentActivity() {
         return Regex("(?<![\\d.:xX×])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d|\\s*r/?min|\\s*rpm)")
             .findAll(fix(text)).map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
             .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()?.toString()
+    }
+
+    /** 아직 안 찍은 입고 정보 알려 주기 */
+    private fun nextHint(): String {
+        val left = listOfNotNull(
+            "번호판".takeIf { !Plates.isPlate(Plates.normalize(plateEdit.text.toString())) },
+            "전화번호".takeIf { phoneEdit.text.isNullOrBlank() },
+            "계기판".takeIf { kmEdit.text.isNullOrBlank() })
+        return if (left.isEmpty()) "\n다 읽었습니다. 아래 버튼을 누르세요." else "\n남은 것: ${left.joinToString("·")} (없으면 바로 버튼)"
+    }
+
+    /** 줌 1배, 초점 자동으로 되돌림 */
+    private fun resetZoom() {
+        camera?.cameraControl?.setLinearZoom(0f)
+        camera?.cameraControl?.cancelFocusAndMetering()
+        zoomBar.progress = 0
     }
 
     /** 버튼에 무엇을 할지 보여 줌: 플로팅 창 차에 추가 / 새 차 입고 */
