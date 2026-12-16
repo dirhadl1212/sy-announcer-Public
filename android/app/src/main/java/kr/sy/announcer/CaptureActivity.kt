@@ -81,6 +81,9 @@ class CaptureActivity : ComponentActivity() {
 
     private val PLATE_HANGUL = "가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호육해공국합"
 
+    /** 번호판 일부 (예: '가 3456', '12가') — 반만 읽힌 번호판을 주행거리로 착각하지 않게 */
+    private val partialPlate by lazy { Regex("[$PLATE_HANGUL]\\s?\\d{4}(?!\\d)|(?<!\\d)\\d{2,3}\\s?[$PLATE_HANGUL](?![가-힣])") }
+
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
@@ -284,7 +287,10 @@ class CaptureActivity : ComponentActivity() {
             Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
                 (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
         }
-        val km = if (plate == null && phone == null) odometer(text) else null
+        // 아직 어느 차인지 모르고(번호판·플로팅 창 둘 다 없음) 주행거리도 비었으면: 정비 사진일 리 없으니
+        // 계기판 글자(km·ODO)가 안 읽혀도 큰 숫자를 주행거리로 봄 → 계기판을 먼저 찍어도 입고 진행
+        val lenient = target() == null && kmEdit.text.isNullOrBlank() && !partialPlate.containsMatchIn(text)
+        val km = if (plate == null && phone == null) odometer(text, lenient) else null
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
         if (km != null) { kmEdit.setText(km); got.add("주행거리 ${km}km") }
@@ -297,18 +303,18 @@ class CaptureActivity : ComponentActivity() {
             regLabel()
             // 계기판을 가까이(줌) 찍은 다음 번호판을 그 줌 그대로 찍으면 번호판이 화면을 벗어나 못 읽음 → 줌·초점 원래대로
             resetZoom()
-        } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
-            Regex("[$PLATE_HANGUL]\\s?\\d{4}(?!\\d)|(?<!\\d)\\d{2,3}\\s?[$PLATE_HANGUL](?![가-힣])").containsMatchIn(text)) {
-            // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
-            tmp.delete()
-            resetZoom()
-            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요."
-            return
         } else if (Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000").containsMatchIn(text)) {
             // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
             hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요."
+        } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
+            partialPlate.containsMatchIn(text)) {
+            // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
+            tmp.delete()
+            resetZoom()
+            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요."
+            return
         } else {
             // 정비 사진: 찍은 번호판의 차, 없으면 플로팅 창의 차에 저장
             val p = target()
@@ -316,8 +322,8 @@ class CaptureActivity : ComponentActivity() {
                 // 아직 어느 차인지 모름: 버리지 않고 맡아 뒀다가 번호판을 찍거나 차번호를 넣으면 그 차로 옮김
                 tmp.renameTo(File(pendingDir(), tmp.name)) || run { tmp.copyTo(File(pendingDir(), tmp.name), true); tmp.delete() }
                 intakeBox.visibility = View.VISIBLE
-                hintView.text = "번호판을 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
-                    "번호판을 다시 찍거나 위 차번호 칸에 직접 넣으면 그 차로 저장·입고됩니다."
+                hintView.text = "번호판·계기판·전화번호 글자를 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
+                    "다시 찍거나 위 칸에 직접 넣어도 됩니다. 찍는 순서는 상관없습니다."
                 refresh()
                 return
             }
@@ -353,7 +359,7 @@ class CaptureActivity : ComponentActivity() {
     /** 차번호·전화번호·주행거리가 다 모이면 바로 카호스 입고 등록 */
 
     /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
-    private fun odometer(text: String): String? {
+    private fun odometer(text: String, lenient: Boolean = false): String? {
         // 계기판 숫자 글꼴(7세그먼트)은 글자로 잘못 읽히기 쉬움: B→8, S·$→5, O·D→0, Z→2, A→4, T→7 …
         fun fix(t: String) = t.map { c -> when (c) {
             'O', 'o', 'D', 'Q', '〇' -> '0'; 'I', 'l', '|', '!', 'i' -> '1'; 'Z', 'z' -> '2'
@@ -381,7 +387,7 @@ class CaptureActivity : ComponentActivity() {
             }
         }
         cands.maxOrNull()?.let { return it.toString() }
-        if (!Regex("ODO|km|KM|㎞|주행").containsMatchIn(text)) return null
+        if (!lenient && !Regex("ODO|km|KM|㎞|주행").containsMatchIn(text)) return null
         // km 옆 숫자를 못 찾았을 때: 4~7자리 정수 중 가장 큰 것 (x1000 r/min 같은 눈금 글자는 뺌)
         return Regex("(?<![\\d.:xX×])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d|\\s*r/?min|\\s*rpm)")
             .findAll(fix(text)).map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
