@@ -179,8 +179,7 @@ class Intake(
             if (r != null) svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             say("$plate 기존 고객 수정 화면이 아님 — 전화번호($pretty)는 직접 넣어 주세요"); sleep(800); return
         }
-        val phoneEd = fieldUnder(r, "전화번호") ?: throw Stop("전화번호 칸을 못 찾음")
-        setText(phoneEd, phone)   // 이름은 그대로 둠
+        setField("전화번호", phone, digits = true)   // 이름은 그대로 둠
         clickBottom(if (exact(root(), "등록") != null) "등록" else "저장") { r2 -> hasText(r2, "거래처명") &&
             all(r2).none { it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
         val pick = waitNode(5000) { r2 -> all(r2).firstOrNull { !it.isEditable && it.text?.toString()?.contains("기존 고객 정보 수정") == true } }
@@ -233,8 +232,11 @@ class Intake(
             waitNode(6000) { r -> if (editables(r).size >= 2) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
             val name = CarName.contactName(snippet, plate) ?: plate
             // 칸 이름 바로 아래 입력칸을 찾아 넣음 (이름 칸에 전화번호가 들어가지 않게)
-            fieldUnder(root() ?: throw Stop("화면을 못 읽음"), "이름")?.let { setText(it, name) } ?: throw Stop("이름 칸을 못 찾음")
-            fieldUnder(root() ?: throw Stop("화면을 못 읽음"), "전화번호")?.let { setText(it, phone) } ?: throw Stop("전화번호 칸을 못 찾음")
+            setField("이름", name, digits = false)
+            setField("전화번호", phone, digits = true)
+            // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
+            val nameNow = root()?.let { fieldUnder(it, "이름") }?.text?.toString()?.trim()
+            if (nameNow != name) setField("이름", name, digits = false)
             say("$plate 신규 고객 '$name' ($pretty) 등록")
             clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
         }
@@ -330,6 +332,31 @@ class Intake(
         val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
         svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
         sleep(400)
+    }
+
+    /**
+     * 칸 이름 아래 입력칸에 확실히 넣기:
+     *  그 칸 왼쪽 끝을 손가락으로 톡 (플로팅 창에 가리지 않게) → 그 칸에 넣기 → 들어갔는지 읽어서 확인, 안 됐으면 다시
+     */
+    private fun setField(label: String, value: String, digits: Boolean) {
+        repeat(3) {
+            val r = root() ?: throw Stop("화면을 못 읽음")
+            val n = fieldUnder(r, label) ?: throw Stop("'$label' 칸을 못 찾음")
+            val b = Rect(); n.getBoundsInScreen(b)
+            val path = Path().apply { moveTo(b.left + 30f, b.exactCenterY()) }
+            svc.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null)
+            sleep(350)
+            val n2 = root()?.let { fieldUnder(it, label) } ?: n
+            n2.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            n2.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            })
+            sleep(350)
+            val now = root()?.let { fieldUnder(it, label) }?.text?.toString()?.trim().orEmpty()
+            val ok = if (digits) now.filter(Char::isDigit) == value else now == value
+            if (ok) return
+        }
+        throw Stop("'$label' 칸에 '$value' 입력이 안 됨")
     }
 
     private fun setText(n: AccessibilityNodeInfo, t: String) {
