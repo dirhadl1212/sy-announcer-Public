@@ -236,9 +236,15 @@ class Intake(
         val search = waitNode(3000) { editables(it).firstOrNull() } ?: throw Stop("고객 검색칸을 못 찾음")
         setText(search, phone)
         val pretty = prettyPhone(phone)
+        // 기존 고객 줄: 검색칸 아래에 '010-1234-5678' 처럼 하이픈 넣어 보이는 번호.
+        // 검색칸 안 글자(01012345678)나 '신규 고객으로 추가' 같은 안내 줄은 고객이 아님
+        // (예전에는 이걸 기존 고객으로 알고 눌러서, 이름 칸에 전화번호가 채워진 신규 고객 화면에서 멈췄음)
+        val searchBottom = Rect().also { search.getBoundsInScreen(it) }.bottom
         val row = waitNode(2500) { r -> all(r).firstOrNull { n ->
             val t = n.text?.toString() ?: return@firstOrNull false
-            !n.isEditable && (t.contains(pretty) || t.filter(Char::isDigit) == phone)
+            val b = Rect(); n.getBoundsInScreen(b)
+            !n.isEditable && t.contains(pretty) && b.top >= searchBottom - 5 &&
+                !t.contains("신규") && !t.contains("추가") && !t.contains("\"") && !t.contains("'")
         } }
         // 재방문 차량인데 전화번호로 못 찾으면: 번호 없이 이력만 있는 고객일 수 있음 → 차번호 뒤 4자리로 찾기 (예: 봉고3 7926)
         var byPlate: AccessibilityNodeInfo? = null
@@ -263,20 +269,35 @@ class Intake(
             click(byPlate)
         } else {
             click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
-            waitNode(6000) { r -> if (editables(r).size >= 2) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
-            val name = CarName.contactName(snippet, plate) ?: plate
-            // 칸 이름 바로 아래 입력칸을 찾아 넣음 (이름 칸에 전화번호가 들어가지 않게)
-            // 카호스가 검색한 전화번호를 이름 칸에 미리 채워 두므로 이름은 반드시 덮어씀
-            setField("이름", name, digits = false)
-            setField("전화번호", phone, digits = true)
-            // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
-            if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) setField("이름", name, digits = false)
-            if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) throw Stop("이름 칸이 '$name' 로 안 바뀜 (${fieldsSummary()})")
-            say("$plate 신규 고객 '$name' ($pretty) 등록")
-            clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
+            waitNode(6000) { r -> if (isCustomerForm(r)) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
+            fillNewCustomer(snippet)
+        }
+        // 기존 고객을 눌렀는데 신규 고객 입력 화면이 열렸으면 (카호스가 검색어를 이름 칸에 넣어 둠) 그대로 채워서 등록
+        val back = waitNode(4000) { r -> dialogs(r); detail(r) ?: if (isCustomerForm(r)) r else null }
+        if (back != null && detail(back) == null && isCustomerForm(back)) {
+            say("$plate 고객 입력 화면이 열려 새 고객으로 등록합니다")
+            fillNewCustomer(snippet)
         }
         waitNode(10000) { r -> dialogs(r); detail(r) } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
         sleep(250)
+    }
+
+    /** 신규 고객(고객 등록) 입력 화면인지: '거래처명' 칸 이름과 입력칸 두 개 이상 */
+    private fun isCustomerForm(r: AccessibilityNodeInfo) =
+        editables(r).size >= 2 && hasText(r, "거래처명") && !hasText(r, "신규 고객 추가")
+
+    /** 신규 고객 화면 채우고 등록: 이름 = 차종+뒤4자리, 전화번호 */
+    private fun fillNewCustomer(snippet: String) {
+        val pretty = prettyPhone(phone)
+        val name = CarName.contactName(snippet, plate) ?: plate
+        // 카호스가 검색한 전화번호를 이름 칸에 미리 채워 두므로 이름은 반드시 덮어씀
+        setField("이름", name, digits = false)
+        setField("전화번호", phone, digits = true)
+        // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
+        if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) setField("이름", name, digits = false)
+        if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) throw Stop("이름 칸이 '$name' 로 안 바뀜 (${fieldsSummary()})")
+        say("$plate 신규 고객 '$name' ($pretty) 등록")
+        clickBottom("등록") { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "신규 고객으로") }
     }
 
     private fun mileage() {
