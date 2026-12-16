@@ -12,7 +12,7 @@ import java.io.File
 import java.util.zip.GZIPInputStream
 
 /**
- * 휴대폰에서 모은 실제 카호스 입고 기록(src/test/resources/traces/*.json 또는 .json.gz)을 다시 재생.
+ * 휴대폰에서 모은 실제 카호스 입고 기록(src/test/resources/traces 폴더의 .json 또는 .json.gz)을 다시 재생.
  *  - 기록의 "expect" 가 있으면 그 결과, 없으면 기록 당시 결과(result)와 같아야 함.
  *  - 멈춘 기록을 고쳤으면 "expect": "ok" 로 바꾸고, 고친 뒤 카호스가 보여 줄 화면 규칙을 "extraRules" 에 더함:
  *      {"from": 화면번호, "act": "click", "on": "버튼 글자", "to": 화면번호, "text": (글 넣기면 그 글)}
