@@ -302,14 +302,31 @@ class CaptureActivity : ComponentActivity() {
 
     /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
     private fun odometer(text: String): String? {
-        val withKm = Regex("(\\d{1,3}(?:[,.]\\d{3})+|\\d{3,7})\\s*(?:km|KM|Km|㎞)").findAll(text)
-            .map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
-            .filter { it in 1..2_000_000 }.maxOrNull()
-        if (withKm != null) return withKm.toString()
+        // 계기판 숫자 글꼴(7세그먼트)은 글자로 잘못 읽히기 쉬움: B→8, S·$→5, O·D→0, Z→2, A→4, T→7 …
+        fun fix(t: String) = t.map { c -> when (c) {
+            'O', 'o', 'D', 'Q', '〇' -> '0'; 'I', 'l', '|', '!', 'i' -> '1'; 'Z', 'z' -> '2'
+            'A', 'Y' -> '4'; 'S', 's', '$' -> '5'; 'G', 'b' -> '6'; 'T' -> '7'; 'B' -> '8'; 'g', 'q' -> '9'
+            else -> c } }.joinToString("")
+        val unit = Regex("\\s*(?:km|KM|Km|kM|㎞)")
+        val cands = ArrayList<Long>()
+        for (src in text.lines() + text.replace("\n", " ")) {
+            // 'km' 앞의 숫자 (띄어 읽힌 숫자 87 472 도 붙여서). 소수점 있는 건 구간거리(55.3 km)라 뺌
+            val line = src.replace(Regex("[Kk][Mm]|㎞"), "km") // km 글자는 고치지 않게 먼저 표시
+            val fixed = fix(line.replace("km", "\u0000")).replace("\u0000", "km")
+            Regex("([0-9][0-9 ,.]{1,10}[0-9])").findAll(fixed).forEach { m ->
+                val after = fixed.substring(m.range.last + 1)
+                if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
+                val raw = m.value.replace(" ", "")
+                if (Regex("\\.\\d{1,2}$").containsMatchIn(raw)) return@forEach
+                raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
+            }
+        }
+        cands.maxOrNull()?.let { return it.toString() }
         if (!Regex("ODO|km|KM|㎞|주행").containsMatchIn(text)) return null
-        return Regex("(?<![\\d.:])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d)").findAll(text)
-            .map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
-            .filter { it in 1000..2_000_000 }.maxOrNull()?.toString()
+        // km 옆 숫자를 못 찾았을 때: 4~7자리 정수 중 가장 큰 것 (x1000 r/min 같은 눈금 글자는 뺌)
+        return Regex("(?<![\\d.:xX×])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d|\\s*r/?min|\\s*rpm)")
+            .findAll(fix(text)).map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
+            .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()?.toString()
     }
 
     /** 버튼에 무엇을 할지 보여 줌: 플로팅 창 차에 추가 / 새 차 입고 */
