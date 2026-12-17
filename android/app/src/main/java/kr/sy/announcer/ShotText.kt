@@ -127,7 +127,6 @@ object ShotText {
         // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시. km 앞 숫자가 없으면 아무것도 안 넣음
         return cands.filter { it >= 1000 }.maxOrNull()?.let { it.toString() to true }
     }
-    }
 
 
     /**
