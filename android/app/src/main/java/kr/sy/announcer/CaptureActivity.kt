@@ -288,29 +288,51 @@ class CaptureActivity : ComponentActivity() {
         val text = t.text
         val first = ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank())
         val lines = t.textBlocks.flatMap { it.lines }
-        val line = when {
-            first.plateDigits != null -> lines.firstOrNull { l -> l.text.contains(first.plateDigits.second) && l.text.contains(first.plateDigits.first) }
-            first.km != null && first.kmSure -> lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) }
-            else -> null
+
+        // 번호판: 숫자 4자리가 있는 짧은 줄 = 번호판 자리 → 그 부분만 잘라 번호판 전용 인식기로 (수 ms)
+        if (first.plateDigits != null || first.partialPlate || first.plate != null) {
+            val back = first.plate?.takeLast(4) ?: first.plateDigits?.second
+            val line = lines.filter { l -> l.text.length <= 14 && Regex("\\d{4}").containsMatchIn(l.text) }
+                .firstOrNull { l -> back == null || l.text.contains(back) }
+            val box = line?.boundingBox
+            val plateNow = first.plate
+            Thread {
+                // 자르는 범위에 따라 결과가 달라서 여러 번 해 보고 가장 확신하는 것 (한 번에 수 ms)
+                //  (옆 여백, 위 여백, 아래 여백) — 위를 크게 자른 건 두 줄 번호판(위에 '서울 41')용
+                val tries = listOf(Triple(0.03f, 0.1f, 0.1f), Triple(0.06f, 0.25f, 0.25f), Triple(0.03f, 0.6f, 0.1f), Triple(0.03f, 1.1f, 0.15f))
+                val best = if (box == null) null else tries.mapNotNull { (x, top, bot) ->
+                    val c = cropUp(file, box, padX = (box.width() * x).toInt(), padTop = (box.height() * top).toInt(),
+                        padBottom = (box.height() * bot).toInt(), maxScale = 1f) ?: return@mapNotNull null
+                    val m = PlateModel.read(this, c) ?: return@mapNotNull null
+                    ShotText.acceptModel(m.first, text)?.let { it to m.second }
+                }.maxByOrNull { it.second }?.takeIf { it.second >= 0.6f }
+                val out = when {
+                    // OCR이 번호판을 다 읽었으면: 숫자가 같고 전용 인식기가 아주 확신할 때만 한글을 바로잡음
+                    plateNow != null -> if (best != null && best.first != plateNow && best.second >= 0.9f && best.first.takeLast(4) == plateNow.takeLast(4))
+                        text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "") .let { "${best.first}\n$it" } else text
+                    best != null -> "${best.first}\n$text"
+                    else -> text
+                }
+                runOnUiThread { done(out, null) }
+            }.start()
+            return
         }
+
+        // 주행거리: 그 줄만 크게 키워 한 번 더 읽음 (1↔4 같은 오인식 확인)
+        val line = if (first.km != null && first.kmSure) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
         val box = line?.boundingBox
-        val crop = box?.let { cropUp(file, it) }
+        val crop = box?.let { cropUp(file, it, padX = it.width() / 4 + 20, padTop = it.height() / 2 + 20, padBottom = it.height() / 2 + 20, maxScale = 4f) }
         if (crop == null) { done(text, null); return }
         reader.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { t2 ->
-                val again = t2.text
-                if (first.plateDigits != null) {
-                    done(if (ShotText.read(again, true, true).plate != null) "$text\n$again" else text, null)
-                } else {
-                    val km2 = ShotText.odometer(again)
-                    done(text, km2?.takeIf { it != first.km && it.length == first.km!!.length })
-                }
+                val km2 = ShotText.odometer(t2.text)
+                done(text, km2?.takeIf { it != first.km && it.length == first.km!!.length })
             }
             .addOnFailureListener { done(text, null) }
     }
 
     /** 사진에서 그 칸(화면 기준 좌표)만 잘라 글자 높이가 충분하게 키움. 사진 회전(EXIF) 반영 */
-    private fun cropUp(file: File, box: android.graphics.Rect): android.graphics.Bitmap? = try {
+    private fun cropUp(file: File, box: android.graphics.Rect, padX: Int, padTop: Int, padBottom: Int, maxScale: Float): android.graphics.Bitmap? = try {
         val rot = when (android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
             android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
             android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
@@ -320,8 +342,7 @@ class CaptureActivity : ComponentActivity() {
         val dec = android.graphics.BitmapRegionDecoder.newInstance(file.path, false)!!
         val w = dec.width; val h = dec.height
         // 위아래·옆으로 여유를 두고 자름 (한글이 숫자 사이에 있어도 잘리지 않게)
-        val padX = box.width() / 4 + 20; val padY = box.height() / 2 + 20
-        val b = android.graphics.Rect(box.left - padX, box.top - padY, box.right + padX, box.bottom + padY)
+        val b = android.graphics.Rect(box.left - padX, box.top - padTop, box.right + padX, box.bottom + padBottom)
         val raw = when (rot) {
             90 -> android.graphics.Rect(b.top, h - b.right, b.bottom, h - b.left)
             180 -> android.graphics.Rect(w - b.right, h - b.bottom, w - b.left, h - b.top)
@@ -334,7 +355,7 @@ class CaptureActivity : ComponentActivity() {
                 postRotate(rot.toFloat())
                 // 글자 줄 높이 약 200px 이 되게 (최대 4배)
                 val lineH = maxOf(1, box.height())
-                val k = (200f / lineH).coerceIn(1f, 4f)
+                val k = (200f / lineH).coerceIn(minOf(1f, maxScale), maxScale)
                 postScale(k, k)
             }
             android.graphics.Bitmap.createBitmap(part, 0, 0, part.width, part.height, m, true)

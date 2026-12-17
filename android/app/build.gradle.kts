@@ -44,6 +44,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     lint { abortOnError = false; checkReleaseBuilds = false }
+    androidResources { noCompress += "tflite" }
 }
 
 dependencies {
@@ -56,6 +57,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.1")
     // 번호판·계기판·전화번호 글자 읽기 (휴대폰 안에서, 사진을 밖으로 안 보냄)
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    // 번호판 전용 인식기 (assets/plate_lpr.tflite, KR_LPR_TF GPLv3)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
     // 테스트: 카메라 글자 나누기(번호판·전화·계기판)를 휴대폰 없이 확인 (./gradlew :app:testDebugUnitTest)
     testImplementation("junit:junit:4.13.2")
 }

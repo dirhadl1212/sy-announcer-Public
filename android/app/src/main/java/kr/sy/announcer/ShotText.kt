@@ -133,4 +133,16 @@ object ShotText {
         }
     }
 
+
+    /**
+     * 번호판 전용 인식기 결과를 받아 줄지: 번호판 모양이고, 뒤 4자리가 일반 글자 읽기(OCR)에도 있어야 함
+     * (모델이 엉뚱한 곳을 번호판으로 읽어도 걸러짐)
+     */
+    fun acceptModel(model: String, ocrText: String): String? {
+        val p = Plates.normalize(model)
+        if (!Plates.isPlate(p)) return null
+        if (p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } != true) return null
+        val digits = ocrText.filter(Char::isDigit)
+        return p.takeIf { digits.contains(p.takeLast(4)) }
+    }
 }

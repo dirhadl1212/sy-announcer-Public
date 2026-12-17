@@ -153,4 +153,23 @@ class ShotTextTest {
     @Test fun 실제_계기판_글자() {
         assertEquals("156564", ShotText.read("문 열림\nP\n10 °c 156564km\n120\n100\nkm/h\n80\n60\n40\n20", false, false).km)
     }
+
+    // ── 번호판 전용 인식기 결과 거르기 ──
+    @Test fun 전용인식기_결과_받기() {
+        assertEquals("14무2951", ShotText.acceptModel("14무2951", "14 2951 -"))
+        assertEquals("서울41너8965", ShotText.acceptModel("서울41너8965", "서울41\n8965"))
+        // 뒤 4자리가 OCR 글자에 없으면 버림 (엉뚱한 곳을 읽은 것)
+        assertNull(ShotText.acceptModel("14무2951", "14 2961"))
+        // 번호판 모양이 아니면 버림
+        assertNull(ShotText.acceptModel("4무2951", "4 2951"))
+        assertNull(ShotText.acceptModel("142951", "14 2951"))
+    }
+
+    @Test fun 전용인식기_CTC_풀기() {
+        val labels = listOf("", "1", "4", "무", "2", "9", "5")
+        fun row(k: Int) = FloatArray(labels.size) { if (it == k) 0f else -9f }
+        // 1 1 _ 4 무 _ 2 9 5 5 _ 1  → '14무2951'
+        val p = arrayOf(row(1), row(1), row(0), row(2), row(3), row(0), row(4), row(5), row(6), row(6), row(0), row(1))
+        assertEquals("14무2951", PlateModel.decode(p, labels).first)
+    }
 }
