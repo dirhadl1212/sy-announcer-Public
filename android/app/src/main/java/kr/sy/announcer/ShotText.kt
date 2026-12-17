@@ -57,7 +57,8 @@ object ShotText {
     fun plateDigits(text: String): Pair<String, String>? {
         if (DASH.containsMatchIn(text)) return null
         // 가운데는 띄어쓰기·기호, 또는 잘못 읽힌 글자 1~2개 ('러'를 '리'·'Ef'로 읽는 등)
-        val re = Regex("^[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9\\s]{1,2}\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
+        // 앞에 차 로고 글자가 같은 줄로 붙어 읽히기도 함 (KIA 로고 → 'KIN 144 2951')
+        val re = Regex("^(?:[A-Za-z]{2,6}\\s+)?[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9\\s]{1,2}\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
         return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
     }
 

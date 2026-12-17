@@ -391,7 +391,8 @@ class CaptureActivity : ComponentActivity() {
             plateEdit.setSelection(pd.first.length)
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 ?.showSoftInput(plateEdit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-            hintView.text = "번호판 한글을 못 읽었습니다: ${pd.first} □ ${pd.second}\n가운데 한글 한 글자만 넣어 주세요 (커서 위치)."
+            hintView.text = "번호판 한글을 못 읽었습니다: ${pd.first} □ ${pd.second}\n가운데 한글 한 글자만 넣어 주세요 (커서 위치)." +
+                if (pd.first.length == 3) "\n앞자리가 두 자리면 마지막 숫자(${pd.first.last()})는 한글을 숫자로 잘못 읽은 것이니 지우고 한글을 넣어 주세요." else ""
             resetZoom()
             refresh()
             return

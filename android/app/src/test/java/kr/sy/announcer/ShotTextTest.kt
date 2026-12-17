@@ -183,4 +183,13 @@ class ShotTextTest {
         assertEquals("14러2951", ShotText.read("KIN\n14러 2951", false, false).plate)
         assertEquals("14러2951", ShotText.acceptModel("14러2951", "KIN\n14리 2951"))
     }
+
+    // 실제 화면: '읽은 글자: KIN 144 2951' ('러'를 숫자 4로, KIA 로고를 KIN으로 읽음)
+    @Test fun 러를_숫자4로_읽고_로고가_붙은_번호판() {
+        val s = ShotText.read("KIN 144 2951", carKnown = false, kmFilled = true)
+        assertEquals("144" to "2951", s.plateDigits); assertNull(s.km); assertNull(s.plate)
+        // 전용 인식기가 '14러2951'로 읽으면 받음 (뒤 4자리 같음)
+        assertEquals("14러2951", ShotText.acceptModel("14러2951", "KIN 144 2951"))
+        assertNull(ShotText.read("KIN 144 2951", false, false).km)
+    }
 }
