@@ -25,7 +25,12 @@ object ShotText {
         val partialPlate: Boolean,
         /** 번호판 숫자만 읽히고 가운데 한글이 빠짐 (예: '14 2951') → 앞, 뒤 숫자 */
         val plateDigits: Pair<String, String>? = null,
-    )
+        /** 번호판 숫자가 붙어서 한 덩어리로 읽힘 (예: 'KIA) 142951-') → 앞, 뒤 숫자. 번호판 전용 인식기가 맞다고 할 때만 씀 */
+        val glued: Pair<String, String>? = null,
+    ) {
+        /** 번호판을 찍은 것 같은데 다 못 읽음 → 정비 사진으로 저장하면 안 됨 (다시 찍게) */
+        val plateLike: Boolean get() = plate == null && (partialPlate || plateDigits != null || glued != null)
+    }
 
     /**
      * @param carKnown 이미 어느 차인지 앎 (번호판을 찍었거나 플로팅 창에 차가 있음)
@@ -44,7 +49,9 @@ object ShotText {
         val digitsOnly = if (plate == null && phone == null && !partial) plateDigits(text) else null
         val odo = if (plate == null && phone == null && !partial && digitsOnly == null) odo(text) else null
         val km = odo?.first
-        return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text), partialPlate = partial, plateDigits = digitsOnly)
+        val glued = if (plate == null && phone == null && !partial && digitsOnly == null && km == null) gluedPlate(text) else null
+        return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text),
+            partialPlate = partial, plateDigits = digitsOnly, glued = glued)
     }
 
     /**
@@ -57,6 +64,16 @@ object ShotText {
         // 앞에 차 로고 글자가 같은 줄로 붙어 읽히기도 함 (KIA 로고 → 'KIN 144 2951')
         val re = Regex("^(?:[A-Za-z]{2,6}\\s+)?[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9\\s]{1,2}\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
         return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
+    }
+
+    /**
+     * 번호판 숫자가 붙어서 읽힘: 한 줄이 '142951', 'KIA) 142951-' 처럼 6~7자리 숫자 한 덩어리뿐일 때 (뒤 4자리 + 앞 2~3자리).
+     * 계기판 글자(km·ODO …)가 있으면 아님. 이것만으로는 번호판을 채우지 않음 (전용 인식기가 확인해야 함)
+     */
+    fun gluedPlate(text: String): Pair<String, String>? {
+        if (DASH.containsMatchIn(text)) return null
+        val re = Regex("^(?:[A-Za-z]{2,6}[^0-9A-Za-z가-힣\\s]{0,2}\\s*)?[^0-9A-Za-z가-힣]{0,3}(\\d{6,7})[^0-9A-Za-z가-힣]{0,3}$")
+        return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.groupValues?.get(1)?.let { it.dropLast(4) to it.takeLast(4) } }
     }
 
     /** 바깥 온도 표시 */

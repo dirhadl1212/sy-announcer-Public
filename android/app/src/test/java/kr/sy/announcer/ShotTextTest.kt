@@ -200,4 +200,31 @@ class ShotTextTest {
         assertEquals("156564", ShotText.read("156 564 km", false, false).km)
         assertEquals("156564", ShotText.read("156,564km", false, false).km)
     }
+
+    // ── 번호판인데 숫자가 붙어 읽힘 (2026-12-17 실제: 14러2951 → 'KIA) 142951- 010-5515- B2oA') ──
+    //  이전에는 '번호판 없는 사진'으로 보고 플로팅 창 차(298소 2446)의 정비 사진으로 저장해 버림
+    @Test fun 붙어_읽힌_번호판은_정비사진이_아님() {
+        val s = ShotText.read("KIA)\n142951-\n010-5515-\nB2oA", carKnown = true, kmFilled = false)
+        assertNull(s.plate); assertNull(s.km); assertNull(s.phone)
+        assertEquals("14" to "2951", s.glued)
+        assertTrue(s.plateLike)
+        assertEquals("14" to "2951", ShotText.read("KIA) 142951-", true, false).glued)
+        assertEquals("142" to "2951", ShotText.read("1422951", true, false).glued)
+    }
+
+    @Test fun 번호판처럼_보이는_사진() {
+        for (t in listOf("도 9324", "39도", "14 2951 -", "142951", "KIN 144 2951")) {
+            assertTrue(t, ShotText.read(t, true, false).plateLike)
+        }
+        // 번호판을 다 읽었거나, 계기판·전화번호·정비 사진이면 아님
+        for (t in listOf("39도 9324", "ODO 156564 km", "156564\nkm", "010-2345-6789", "BOSCH\n0 986 4B2 044", "MOBIL 1\n5W-30\n4L",
+                "12345", "PART NO 123456", "엔진오일 교환")) {
+            assertTrue(t, !ShotText.read(t, true, false).plateLike)
+        }
+    }
+
+    @Test fun 계기판_km_줄바꿈() {
+        val s = ShotText.read("156564\nkm", false, false)
+        assertEquals("156564", s.km); assertNull(s.glued); assertNull(s.plate)
+    }
 }
