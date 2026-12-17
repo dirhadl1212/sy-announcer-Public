@@ -132,4 +132,25 @@ class ShotTextTest {
             assertNull(t, ShotText.read(t, carKnown = false, kmFilled = false).km)
         }
     }
+
+    // ── 실제 사례 (2026-12-17): 번호판 '14 2951 -' 로 한글이 빠짐 ──
+    @Test fun 한글_빠진_번호판_숫자() {
+        val s = ShotText.read("14 2951 -", carKnown = false, kmFilled = true)
+        assertEquals("14" to "2951", s.plateDigits); assertNull(s.km); assertNull(s.plate)
+        assertEquals("142" to "2951", ShotText.read("142 2951", false, false).plateDigits)
+        assertEquals("14" to "2951", ShotText.read("KIA\n14·2951", false, false).plateDigits)
+        // 한글이 읽히면 번호판 그대로
+        assertNull(ShotText.read("14무 2951", false, false).plateDigits)
+        assertEquals("14무2951", ShotText.read("14무 2951", false, false).plate)
+    }
+
+    @Test fun 한글_빠진_번호판으로_착각하지_않음() {
+        for (t in listOf("ODO 156564 km", "10 °c 156564km", "142951", "BOSCH\n0 986 4B2 044", "010 2345 6789", "TRIP 12 3456 km", "MOBIL 1\n5W-30\n4L")) {
+            assertNull(t, ShotText.read(t, false, false).plateDigits)
+        }
+    }
+
+    @Test fun 실제_계기판_글자() {
+        assertEquals("156564", ShotText.read("문 열림\nP\n10 °c 156564km\n120\n100\nkm/h\n80\n60\n40\n20", false, false).km)
+    }
 }

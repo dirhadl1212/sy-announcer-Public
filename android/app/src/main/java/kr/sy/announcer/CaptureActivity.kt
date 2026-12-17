@@ -268,7 +268,7 @@ class CaptureActivity : ComponentActivity() {
             if (!ok) { busy = false; tmp.delete(); return@take }
             try {
                 reader.process(InputImage.fromFilePath(this, Uri.fromFile(tmp)))
-                    .addOnSuccessListener { t -> sort(tmp, t.text); busy = false }
+                    .addOnSuccessListener { t -> secondLook(tmp, t) { text, kmAlt -> sort(tmp, text, kmAlt); busy = false } }
                     .addOnFailureListener { sort(tmp, ""); busy = false }
             } catch (_: Exception) { sort(tmp, ""); busy = false }
         }
@@ -280,18 +280,100 @@ class CaptureActivity : ComponentActivity() {
         return if (t.isEmpty()) "\n(사진에서 글자를 하나도 못 읽음 — 흔들렸거나 어두움)" else "\n읽은 글자: ${t.take(60)}"
     }
 
-    private fun sort(tmp: File, text: String) {
+    /**
+     * 한 번 더 보기: 번호판 한글이 빠졌거나(14 2951) 주행거리를 읽었으면, 그 줄만 잘라 크게 키워 다시 읽음
+     * (작은 한글·계기판 숫자 1↔4 오인식 줄이기). 번호판을 찾으면 글에 덧붙이고, 주행거리가 다르게 읽히면 kmAlt 로 넘김
+     */
+    private fun secondLook(file: File, t: com.google.mlkit.vision.text.Text, done: (String, String?) -> Unit) {
+        val text = t.text
+        val first = ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank())
+        val lines = t.textBlocks.flatMap { it.lines }
+        val line = when {
+            first.plateDigits != null -> lines.firstOrNull { l -> l.text.contains(first.plateDigits.second) && l.text.contains(first.plateDigits.first) }
+            first.km != null && first.kmSure -> lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) }
+            else -> null
+        }
+        val box = line?.boundingBox
+        val crop = box?.let { cropUp(file, it) }
+        if (crop == null) { done(text, null); return }
+        reader.process(InputImage.fromBitmap(crop, 0))
+            .addOnSuccessListener { t2 ->
+                val again = t2.text
+                if (first.plateDigits != null) {
+                    done(if (ShotText.read(again, true, true).plate != null) "$text\n$again" else text, null)
+                } else {
+                    val km2 = ShotText.odometer(again)
+                    done(text, km2?.takeIf { it != first.km && it.length == first.km!!.length })
+                }
+            }
+            .addOnFailureListener { done(text, null) }
+    }
+
+    /** 사진에서 그 칸(화면 기준 좌표)만 잘라 글자 높이가 충분하게 키움. 사진 회전(EXIF) 반영 */
+    private fun cropUp(file: File, box: android.graphics.Rect): android.graphics.Bitmap? = try {
+        val rot = when (android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0 }
+        @Suppress("DEPRECATION")
+        val dec = android.graphics.BitmapRegionDecoder.newInstance(file.path, false)!!
+        val w = dec.width; val h = dec.height
+        // 위아래·옆으로 여유를 두고 자름 (한글이 숫자 사이에 있어도 잘리지 않게)
+        val padX = box.width() / 4 + 20; val padY = box.height() / 2 + 20
+        val b = android.graphics.Rect(box.left - padX, box.top - padY, box.right + padX, box.bottom + padY)
+        val raw = when (rot) {
+            90 -> android.graphics.Rect(b.top, h - b.right, b.bottom, h - b.left)
+            180 -> android.graphics.Rect(w - b.right, h - b.bottom, w - b.left, h - b.top)
+            270 -> android.graphics.Rect(w - b.bottom, b.left, w - b.top, b.right)
+            else -> b
+        }
+        if (!raw.intersect(0, 0, w, h)) null else {
+            val part = dec.decodeRegion(raw, null); dec.recycle()
+            val m = android.graphics.Matrix().apply {
+                postRotate(rot.toFloat())
+                // 글자 줄 높이 약 200px 이 되게 (최대 4배)
+                val lineH = maxOf(1, box.height())
+                val k = (200f / lineH).coerceIn(1f, 4f)
+                postScale(k, k)
+            }
+            android.graphics.Bitmap.createBitmap(part, 0, 0, part.width, part.height, m, true)
+        }
+    } catch (_: Exception) { null }
+
+    private fun sort(tmp: File, text: String, kmAlt: String? = null) {
         val got = ArrayList<String>()
         // 글자 나누기는 ShotText 한 곳에서 (테스트로 찍는 순서·사진 종류별 결과를 미리 확인)
         val shot = ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank())
         val plate = shot.plate; val phone = shot.phone; val km = shot.km
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
-        if (km != null) {
+        if (km != null && kmAlt != null) {
+            // 두 번 읽은 숫자가 다름 (예: 156564 / 456564): 크게 키워 읽은 쪽을 넣고 노란색으로 확인 요청
+            kmEdit.setText(kmAlt)
+            kmEdit.setTextColor(Color.parseColor("#FFD43B"))
+            got.add("주행거리 ${kmAlt}km (${km}로도 읽힘 — 계기판 숫자와 같은지 확인)")
+        } else if (km != null) {
             kmEdit.setText(km)
             // km 글자 옆에서 읽은 게 아니면 노란색 + '확인' 표시 (계기판 숫자와 같은지 봐 달라고)
             kmEdit.setTextColor(if (shot.kmSure) Color.WHITE else Color.parseColor("#FFD43B"))
             got.add(if (shot.kmSure) "주행거리 ${km}km" else "주행거리 ${km}km (계기판 숫자와 같은지 확인)")
+        }
+
+        val pd = shot.plateDigits
+        if (got.isEmpty() && pd != null && !Plates.isPlate(Plates.normalize(plateEdit.text.toString()))) {
+            // 번호판 숫자만 읽히고 한글이 빠짐: 숫자는 넣어 두고 한글 한 글자만 직접 넣게 (커서를 가운데에)
+            tmp.delete()
+            intakeBox.visibility = View.VISIBLE
+            plateEdit.setText("${pd.first}${pd.second}")
+            plateEdit.requestFocus()
+            plateEdit.setSelection(pd.first.length)
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.showSoftInput(plateEdit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            hintView.text = "번호판 한글을 못 읽었습니다: ${pd.first} □ ${pd.second}\n가운데 한글 한 글자만 넣어 주세요 (커서 위치)."
+            resetZoom()
+            refresh()
+            return
         }
 
         if (got.isNotEmpty()) {

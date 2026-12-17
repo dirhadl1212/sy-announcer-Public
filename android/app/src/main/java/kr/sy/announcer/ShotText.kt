@@ -25,6 +25,8 @@ object ShotText {
         val dashboard: Boolean,
         /** 번호판이 반만 읽힘 */
         val partialPlate: Boolean,
+        /** 번호판 숫자만 읽히고 가운데 한글이 빠짐 (예: '14 2951') → 앞, 뒤 숫자 */
+        val plateDigits: Pair<String, String>? = null,
     )
 
     /**
@@ -42,9 +44,20 @@ object ShotText {
         // 번호판(일부라도)·전화번호가 보이면 주행거리는 절대 안 읽음
         // 아직 차를 모르면 km 글자가 안 읽혀도 계기판 글자(연비·TRIP·℃ …)가 있을 때만 큰 숫자를 주행거리로 봄
         val lenient = !carKnown && !kmFilled && DASH_WIDE.containsMatchIn(text)
-        val odo = if (plate == null && phone == null && !partial) odo(text, lenient) else null
+        val digitsOnly = if (plate == null && phone == null && !partial) plateDigits(text) else null
+        val odo = if (plate == null && phone == null && !partial && digitsOnly == null) odo(text, lenient) else null
         val km = odo?.first
-        return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text), partialPlate = partial)
+        return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text), partialPlate = partial, plateDigits = digitsOnly)
+    }
+
+    /**
+     * 한글이 빠진 번호판: 한 줄이 '14 2951', '142 2951 -' 처럼 (2~3자리)(띄어쓰기·기호)(4자리) 뿐일 때.
+     * 계기판·부품 번호와 헷갈리지 않게 그 줄에 다른 숫자·글자가 거의 없어야 함
+     */
+    fun plateDigits(text: String): Pair<String, String>? {
+        if (DASH.containsMatchIn(text)) return null
+        val re = Regex("^[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9A-Za-z가-힣\\s]\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
+        return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
     }
 
     /** 휴대폰 번호: 글자 인식이 헷갈리는 글자(O→0, l→1, S→5 …)를 고치고, 띄어쓰기·하이픈 무시하고 찾음 */
