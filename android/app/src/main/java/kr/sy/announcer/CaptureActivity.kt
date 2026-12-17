@@ -274,6 +274,12 @@ class CaptureActivity : ComponentActivity() {
         }
     }
 
+    /** 읽은 글자 앞부분 (못 읽었을 때 화면에 보여 줌 → 캡처해서 보내면 원인을 바로 앎) */
+    private fun seen(text: String): String {
+        val t = text.replace(Regex("\\s+"), " ").trim()
+        return if (t.isEmpty()) "\n(사진에서 글자를 하나도 못 읽음 — 흔들렸거나 어두움)" else "\n읽은 글자: ${t.take(60)}"
+    }
+
     private fun sort(tmp: File, text: String) {
         val got = ArrayList<String>()
         // 글자 나누기는 ShotText 한 곳에서 (테스트로 찍는 순서·사진 종류별 결과를 미리 확인)
@@ -300,13 +306,13 @@ class CaptureActivity : ComponentActivity() {
             // 계기판인데 숫자를 못 읽음: 정비 사진으로 저장하지 않음 (계기판 사진은 고객에게 안 보냄)
             tmp.delete()
             intakeBox.visibility = View.VISIBLE
-            hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요."
+            hintView.text = "계기판 주행거리를 못 읽었습니다. 숫자 부분을 가까이(줌) 찍거나 칸을 눌러 넣어 주세요." + seen(text)
         } else if (intakeBox.visibility == View.VISIBLE && Plates.isPlate(Plates.normalize(plateEdit.text.toString())).not() &&
             shot.partialPlate) {
             // 입고 중인데 번호판 일부만 읽힘: 정비 사진으로 넣지 않고 다시 찍게 함 (고객에게 번호판 사진이 나가지 않게)
             tmp.delete()
             resetZoom()
-            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요."
+            hintView.text = "번호판을 다 못 읽었습니다. 줌을 원래대로 돌렸으니 번호판이 화면 가운데 오게 다시 찍어 주세요." + seen(text)
             return
         } else {
             // 정비 사진: 찍은 번호판의 차, 없으면 플로팅 창의 차에 저장
@@ -316,13 +322,13 @@ class CaptureActivity : ComponentActivity() {
                 tmp.renameTo(File(pendingDir(), tmp.name)) || run { tmp.copyTo(File(pendingDir(), tmp.name), true); tmp.delete() }
                 intakeBox.visibility = View.VISIBLE
                 hintView.text = "번호판·계기판·전화번호 글자를 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
-                    "다시 찍거나 위 칸에 직접 넣어도 됩니다. 찍는 순서는 상관없습니다."
+                    "다시 찍거나 위 칸에 직접 넣어도 됩니다. 찍는 순서는 상관없습니다." + seen(text)
                 refresh()
                 return
             }
             val dst = LocalPhotos.newFile(this, p)
             if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
-            hintView.text = "정비 사진 저장 → ${Plates.pretty(p)}"
+            hintView.text = "정비 사진 저장 → ${Plates.pretty(p)}" + if (intakeBox.visibility == View.VISIBLE) seen(text) else ""
         }
         refresh()
     }
