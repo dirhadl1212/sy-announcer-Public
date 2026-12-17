@@ -111,4 +111,25 @@ class ShotTextTest {
         assertNull(fill(listOf("39도 9324", "39 9324"), floating = false).third)
         assertNull(fill(listOf("39 9324", "399324"), floating = false).third)
     }
+
+    // ── 실제 사례 (2026-12-17): 실제 156564 인데 2610 이 들어감 ──
+    @Test fun 구간거리_점이_빠져도_총주행거리를_고름() {
+        // TRIP 261.0 km 의 점이 안 읽혀 '2610 km' 가 되고, 총 주행거리 156564 옆 km 는 안 읽힌 경우
+        assertEquals("156564", ShotText.read("TRIP A\n2610 km\n156564", false, false).km)
+        assertEquals("156564", ShotText.read("2610 km\nODO 156564", true, false).km)
+        assertEquals("156564", ShotText.read("TRIP 2610 km\n156564 km", false, false).km)
+        assertEquals("156564", ShotText.read("156 564 km\nTRIP 2610 km", false, false).km)
+    }
+
+    @Test fun 확실하지_않은_주행거리는_표시() {
+        assertTrue(ShotText.read("ODO 156564 km", false, false).kmSure)
+        assertEquals(false, ShotText.read("TRIP A\n2610 km\n156564", false, false).kmSure)
+    }
+
+    @Test fun 상자_글씨를_숫자로_바꾸지_않음() {
+        // 'ZGIO' 같은 영어 글자를 계기판 글꼴 보정으로 2610 으로 만들면 안 됨
+        for (t in listOf("ZGIO\nKMS", "BOSS ZGIO km", "SKMA ZGIO", "TOTAL ZOIG\nODO")) {
+            assertNull(t, ShotText.read(t, carKnown = false, kmFilled = false).km)
+        }
+    }
 }

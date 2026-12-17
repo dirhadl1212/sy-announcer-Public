@@ -281,7 +281,12 @@ class CaptureActivity : ComponentActivity() {
         val plate = shot.plate; val phone = shot.phone; val km = shot.km
         if (plate != null) { plateEdit.setText(plate); got.add("차번호 ${Plates.pretty(plate)}") }
         if (phone != null) { phoneEdit.setText(Phones.pretty(phone)); got.add("전화 ${Phones.pretty(phone)}") }
-        if (km != null) { kmEdit.setText(km); got.add("주행거리 ${km}km") }
+        if (km != null) {
+            kmEdit.setText(km)
+            // km 글자 옆에서 읽은 게 아니면 노란색 + '확인' 표시 (계기판 숫자와 같은지 봐 달라고)
+            kmEdit.setTextColor(if (shot.kmSure) Color.WHITE else Color.parseColor("#FFD43B"))
+            got.add(if (shot.kmSure) "주행거리 ${km}km" else "주행거리 ${km}km (계기판 숫자와 같은지 확인)")
+        }
 
         if (got.isNotEmpty()) {
             // 입고용 사진: 글자만 쓰고 지움
