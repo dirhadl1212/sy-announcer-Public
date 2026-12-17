@@ -84,7 +84,15 @@ class CaptureActivity : ComponentActivity() {
 
     /** 정비 사진을 붙일 차 = 플로팅 창에 잡힌 차 */
     /** 정비 사진·보내기 대상: 이번에 번호판을 찍었으면 그 차, 아니면 플로팅 창의 차 */
-    private fun target(): String? = Plates.normalize(plateEdit.text.toString()).takeIf { Plates.isPlate(it) } ?: repairPlate()
+    private fun target(): String? = Plates.normalize(plateEdit.text.toString()).takeIf { Plates.isPlate(it) }
+        ?: if (holding()) null else repairPlate()
+
+    /**
+     * 번호판보다 계기판·전화번호를 먼저 찍음 = 새 차 입고 중일 수 있음 (사장님 규칙 2026-12-17)
+     *  → 그동안 찍은 정비 사진은 플로팅 창 차에 넣지 않고 맡아 둠. 번호판을 찍으면 그 차로, '정보 수정'을 누르면 플로팅 차로
+     */
+    private fun holding() = !Plates.isPlate(Plates.normalize(plateEdit.text.toString())) &&
+        (!phoneEdit.text.isNullOrBlank() || !kmEdit.text.isNullOrBlank())
 
     private fun repairPlate(): String? = try {
         PlateService.get(this).currentPlate?.let(Plates::normalize)?.takeIf { Plates.isPlate(it) }
@@ -155,7 +163,10 @@ class CaptureActivity : ComponentActivity() {
             text = "마지막\n지우기"; textSize = 13f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
             background = round(Color.parseColor("#5B6773"), 10f)
             setOnClickListener {
-                val p = target() ?: return@setOnClickListener
+                val p = target() ?: run {
+                    pending().lastOrNull()?.let { it.delete(); toast("맡아 둔 마지막 사진을 지웠습니다") }
+                    refresh(); return@setOnClickListener
+                }
                 if (LocalPhotos.deleteLast(this@CaptureActivity, p)) toast("마지막 정비 사진을 지웠습니다")
                 refresh()
             }
@@ -468,7 +479,10 @@ class CaptureActivity : ComponentActivity() {
                 // 아직 어느 차인지 모름: 버리지 않고 맡아 뒀다가 번호판을 찍거나 차번호를 넣으면 그 차로 옮김
                 tmp.renameTo(File(pendingDir(), tmp.name)) || run { tmp.copyTo(File(pendingDir(), tmp.name), true); tmp.delete() }
                 intakeBox.visibility = View.VISIBLE
-                hintView.text = "번호판·계기판·전화번호 글자를 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
+                val fl = repairPlate()
+                hintView.text = if (holding() && fl != null)
+                    "정비 사진을 맡아 뒀습니다(${pending().size}장). 번호판을 찍으면 그 차로, '${Plates.pretty(fl)} 정보 수정'을 누르면 ${Plates.pretty(fl)} 로 들어갑니다."
+                else "번호판·계기판·전화번호 글자를 못 읽었습니다. 정비 사진이면 맡아 둡니다(${pending().size}장).\n" +
                     "다시 찍거나 위 칸에 직접 넣어도 됩니다. 찍는 순서는 상관없습니다." + seen(text)
                 refresh()
                 return
@@ -489,8 +503,9 @@ class CaptureActivity : ComponentActivity() {
     }
 
     /** 차번호가 정해지면 맡아 둔 정비 사진을 그 차로 옮김 */
-    private fun flushPending() {
-        val p = target() ?: return
+    private fun flushPending(to: String? = target()) {
+        if (clearing) return
+        val p = to ?: return
         val list = pending()
         if (list.isEmpty()) return
         for (f in list) { val dst = LocalPhotos.newFile(this, p); if (!f.renameTo(dst)) { f.copyTo(dst, true); f.delete() }; Thread.sleep(2) }
@@ -514,8 +529,13 @@ class CaptureActivity : ComponentActivity() {
     }
 
     /** 입고 칸을 모두 비움 (앞 차 값이 남아 있을 때) */
+    private var clearing = false
+
     private fun clearAll() {
+        // 맡아 둔 정비 사진은 그대로 둠 (어느 차인지 모르니 플로팅 차로 옮기지 않음, 30분 지나면 버림)
+        clearing = true
         plateEdit.setText(""); phoneEdit.setText(""); kmEdit.setText("")
+        clearing = false
         kmEdit.setTextColor(Color.WHITE)
         keepPlate = ""; keepPhone = ""; keepKm = ""; keepAt = 0; keepNote = ""
         hintView.text = "입고 칸을 비웠습니다. 번호판·계기판·전화번호를 순서 상관없이 찍어 주세요."
@@ -541,6 +561,8 @@ class CaptureActivity : ComponentActivity() {
         if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판을 찍거나 위 차번호 칸에 직접 넣어 주세요")
         // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
         val update = floating != null && (typed.isEmpty() || typed == floating)
+        // 번호판 없이 '정보 수정': 맡아 둔 정비 사진은 플로팅 차 것
+        if (update) flushPending(floating)
         val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update,
             asTyped = Triple(plateEdit.text.toString(), phoneEdit.text.toString(), kmEdit.text.toString()))
         if (err != null) { hintView.text = err; return }
