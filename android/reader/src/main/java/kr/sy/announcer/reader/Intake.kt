@@ -56,10 +56,13 @@ class Intake(
     }
 
     /** 입고 처리 (끝날 때까지 기다림). 결과: "ok" / "stop" / "error" */
+    /** 끝 알림에 덧붙일 주의 (예: 주행거리를 못 넣음) */
+    private var warn = ""
+
     internal fun execute(): String {
         val (result, msg) = try {
-            if (update) { runUpdate(); "ok" to "✓ $plate 카호스 정보 추가 완료" }
-            else { run(); "ok" to "✓ $plate 카호스 입고 등록 완료" }
+            if (update) { runUpdate(); "ok" to "✓ $plate 카호스 정보 추가 완료$warn" }
+            else { run(); "ok" to "✓ $plate 카호스 입고 등록 완료$warn" }
         }
         catch (e: Stop) { "stop" to "카호스 입고 멈춤: ${e.message}" }
         catch (e: Exception) { "error" to "카호스 입고 오류: ${e.message ?: e.javaClass.simpleName}" }
@@ -326,21 +329,68 @@ class Intake(
         clickBottom(btn) { r2 -> hasText(r2, "거래처명") && !hasText(r2, "기존 고객 정보 수정") && !hasText(r2, "새 고객으로") && !hasText(r2, "신규 고객으로") }
     }
 
+    /**
+     * 주행거리 넣기. 카호스 화면 모양이 여러 가지라:
+     *  - 처음이면 '주행거리 입력' 버튼, 재방문이면 예전 숫자('45,000km')가 '주행거리' 옆에 보임 → 그걸 누름
+     *  - 입력칸에 예전 숫자가 있으면 지우고 새 숫자로, 들어갔는지 읽어서 확인 (안 들어가면 붙여넣기로 다시)
+     *  - '저장'·'확인'·'완료' 중 있는 버튼
+     *  - 못 하면 조용히 넘어가지 않고 알림으로 알려 줌
+     */
     private fun mileage() {
+        val kmPretty = km.reversed().chunked(3).joinToString(",").reversed()
         var link: AccessibilityNodeInfo? = null
-        for (i in 0 until 5) {
+        for (i in 0 until 6) {
             val r = root() ?: break
-            link = all(r).firstOrNull { !it.isEditable && it.text?.toString()?.trim() == "주행거리 입력" }
+            link = mileageLink(r)
             if (link != null) break
             scrollDown(r); sleep(350)
         }
-        if (link == null) { say("주행거리 칸을 못 찾아 주행거리는 건너뜀"); return }
+        if (link == null) { warn += "\n⚠ 주행거리 ${kmPretty}km 는 못 넣었습니다. 직접 넣어 주세요."; say("⚠ $plate 주행거리 칸을 못 찾음 — 주행거리 ${kmPretty}km 는 직접 넣어 주세요 (${fieldsSummary()})"); return }
+        // 이미 같은 숫자가 들어 있으면 그대로 둠
+        if (link.text?.toString()?.filter(Char::isDigit) == km) { say("$plate 주행거리 ${kmPretty}km 이미 들어 있음"); return }
         click(link)
-        val ed = waitNode(5000) { editables(it).firstOrNull() } ?: throw Stop("주행거리 입력칸이 안 열림")
-        setText(ed, km)
-        click(exact(root(), "저장") ?: throw Stop("주행거리 '저장' 버튼을 못 찾음"))
+        val ed = waitNode(5000) { editables(it).firstOrNull() }
+            ?: throw Stop("주행거리 입력칸이 안 열림 (${fieldsSummary()})")
+        fun now() = valueOf(root()?.let { editables(it).firstOrNull() }).filter(Char::isDigit)
+        for (way in 0 until 3) {
+            val n = root()?.let { editables(it).firstOrNull() } ?: ed
+            act(n, AccessibilityNodeInfo.ACTION_FOCUS)
+            if (way == 1) { val b = Rect(); n.getBoundsInScreen(b); tap(b.left + 30f, b.exactCenterY(), 50); sleep(300) }
+            if (way < 2) act(n, AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, km)
+            }) else paste(n, km)
+            sleep(350)
+            if (now() == km) break
+        }
+        if (now() != km) throw Stop("주행거리 칸에 $km 이 안 들어감 (지금: '${now()}')")
+        root()?.let { r -> editables(r).forEach { act(it, AccessibilityNodeInfo.ACTION_CLEAR_FOCUS) } }
+        sleep(200)
+        val save = listOf("저장", "확인", "완료", "입력").firstNotNullOfOrNull { exact(root(), it) }
+            ?: throw Stop("주행거리 '저장' 버튼을 못 찾음 (${fieldsSummary()})")
+        click(save)
         waitNode(6000) { r -> detail(r) } ?: throw Stop("주행거리 저장 후 돌아오지 않음")
+        say("$plate 주행거리 ${kmPretty}km 입력")
         sleep(250)
+    }
+
+    /** 주행거리를 넣으러 누를 곳: '주행거리 입력' 버튼, 아니면 '주행거리' 글자 옆·아래의 숫자(km) */
+    private fun mileageLink(r: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val nodes = all(r).filter { !it.isEditable }
+        nodes.firstOrNull { n -> listOfNotNull(n.text, n.contentDescription).any { it.toString().replace(" ", "").trim() == "주행거리입력" } }
+            ?.let { return it }
+        // 주행가능거리(남은 거리)는 제외
+        val label = nodes.firstOrNull { n -> n.text?.toString()?.replace(" ", "")?.let { it.startsWith("주행거리") && !it.contains("가능") } == true }
+            ?: return null
+        // '주행거리 45,000km' 처럼 한 칸에 숫자까지 있으면 그 칸
+        if (label.text.toString().any(Char::isDigit)) return label
+        val lr = Rect(); label.getBoundsInScreen(lr)
+        val val_ = Regex("^[\\d,.\\s]+(km|KM|㎞)?$|^-$|입력")
+        return nodes.filter { n -> n !== label && n.text?.toString()?.trim()?.let { val_.containsMatchIn(it) } == true }
+            .map { it to Rect().also { b -> it.getBoundsInScreen(b) } }
+            // 같은 줄 오른쪽이나 바로 아래
+            .filter { (_, b) -> (kotlin.math.abs(b.centerY() - lr.centerY()) < 60 && b.left >= lr.left) || (b.top >= lr.top && b.top - lr.bottom < 150) }
+            .minByOrNull { (_, b) -> kotlin.math.abs(b.centerY() - lr.centerY()) + kotlin.math.abs(b.left - lr.right) }?.first
+            ?: label
     }
 
     /**

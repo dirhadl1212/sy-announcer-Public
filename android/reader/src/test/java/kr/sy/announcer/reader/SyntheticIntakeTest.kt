@@ -86,4 +86,54 @@ class SyntheticIntakeTest {
         val r2 = intake(again, "12가3456", "01012345678", "", ArrayList()).execute()
         assertEquals("stop", r2)
     }
+
+    // 주행거리: 재방문 차는 '주행거리 입력' 버튼 대신 예전 숫자가 보이고, 입력칸에도 예전 숫자가 들어 있음
+    private fun mileageScreens(link: ScreenBuilder.() -> Unit, popupSave: String) = listOf(
+        /*0*/ screen("그 차 화면") { button("입고완료"); text("12가3456"); text("차량 정보"); link(); text("고객 정보"); text("전화번호"); text("010-1234-5678") },
+        /*1*/ screen("주행거리 창") { text("주행거리"); edit(value = "45000"); button(popupSave) },
+    )
+
+    private fun runMileage(fake: FakeCarhos): Pair<String, String> {
+        val says = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "", "54321", "x.Main", null, true, report = { says.add(it) }, dump = { _, _ -> })
+            .also { it.dev = fake }.execute()
+        return r to ("기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n"))
+    }
+
+    @Test fun 주행거리_재방문차_예전숫자_옆을_누름() {
+        val fake = FakeCarhos(mileageScreens({ text("주행거리"); button("45,000km") }, "확인"))
+            .rule(0, "click", "45,000km", 1)
+            .rule(1, "click", "확인", 0)
+        val (r, log) = runMileage(fake)
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.any { it.contains("← '54321'") })
+        assertEquals(0, fake.current)
+    }
+
+    @Test fun 주행거리_한칸에_글자와_숫자() {
+        val fake = FakeCarhos(mileageScreens({ button("주행거리 45,000 km") }, "저장"))
+            .rule(0, "click", "주행거리 45,000 km", 1)
+            .rule(1, "click", "저장", 0)
+        val (r, log) = runMileage(fake)
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.any { it.contains("← '54321'") })
+    }
+
+    @Test fun 주행거리가능거리는_누르지_않음() {
+        val fake = FakeCarhos(mileageScreens({ text("주행가능거리 500km"); button("주행거리 입력") }, "저장"))
+            .rule(0, "click", "주행거리 입력", 1)
+            .rule(1, "click", "저장", 0)
+        val (r, log) = runMileage(fake)
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.none { it.contains("'주행가능거리") })
+    }
+
+    @Test fun 주행거리_칸이_없으면_끝알림에_알려줌() {
+        val fake = FakeCarhos(mileageScreens({ text("메모") }, "저장"))
+        val says = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "", "54321", "x.Main", null, true, report = { says.add(it) }, dump = { _, _ -> })
+            .also { it.dev = fake }.execute()
+        assertEquals("ok", r)
+        assertTrue(says.joinToString("\n"), says.last().contains("주행거리 54,321km 는 못 넣었습니다"))
+    }
 }
