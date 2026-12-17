@@ -230,4 +230,46 @@ class ShotTextTest {
         val s = ShotText.read("156564\nkm", false, false)
         assertEquals("156564", s.km); assertNull(s.glued); assertNull(s.plate)
     }
+
+    // ── 비추는 동안 읽은 화면들 합치기 ──
+    private fun r(t: String) = ShotText.read(t, true, false)
+
+    @Test fun 합치기_로고만_읽힌_사진은_화면들의_번호판으로() {
+        val m = ShotText.merge(r("KIA"), listOf(r("KIA"), r("14러 2951"), r("KIA\n14러2951"), r("142951")))
+        assertEquals("14러2951", m.plate); assertNull(m.km); assertNull(m.phone)
+    }
+
+    @Test fun 합치기_한번만_읽힌_값은_안씀() {
+        val m = ShotText.merge(r("KIA"), listOf(r("14러 2951"), r("KIA")))
+        assertNull(m.plate)
+    }
+
+    @Test fun 합치기_사진이_읽은_값은_안바꿈() {
+        val m = ShotText.merge(r("14러 2951"), listOf(r("14라 2951"), r("14라 2951"), r("14라 2951")))
+        assertEquals("14러2951", m.plate)
+    }
+
+    @Test fun 합치기_번호판_사진에_계기판_화면이_섞여도_주행거리_안넣음() {
+        // 계기판을 비추다가 번호판으로 옮겨 찍음
+        val frames = listOf(r("ODO 156564 km"), r("ODO 156564 km"), r("156564km"), r("14 2951"))
+        val m = ShotText.merge(r("142951"), frames)
+        assertNull(m.km); assertNull(m.phone)
+        val m2 = ShotText.merge(r("14러 2951"), frames)
+        assertNull(m2.km); assertEquals("14러2951", m2.plate)
+    }
+
+    @Test fun 합치기_계기판() {
+        val m = ShotText.merge(r("TRIP A 12.3 km\nODO"), listOf(r("ODO 156564 km"), r("156564km"), r("39도 9324")))
+        assertEquals("156564", m.km); assertNull(m.plate)
+    }
+
+    @Test fun 합치기_전화번호() {
+        val m = ShotText.merge(r("010-2345"), listOf(r("010-2345-6789"), r("010 2345 6789")))
+        assertEquals("01023456789", m.phone); assertNull(m.km); assertNull(m.plate)
+    }
+
+    @Test fun 합치기_정비사진은_그대로() {
+        val m = ShotText.merge(r("엔진오일"), listOf(r("엔진오일"), r("BOSCH")))
+        assertNull(m.plate); assertNull(m.km); assertNull(m.phone)
+    }
 }

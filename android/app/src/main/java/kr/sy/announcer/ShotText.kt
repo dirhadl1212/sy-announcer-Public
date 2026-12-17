@@ -161,4 +161,39 @@ object ShotText {
         val digits = ocrText.filter(Char::isDigit)
         return p.takeIf { digits.contains(p.takeLast(4)) }
     }
+
+    enum class Kind { PLATE, DASH, PHONE, NONE }
+
+    /** 사진 종류: 번호판(일부라도) / 계기판 / 전화번호 / 그 밖 */
+    fun kind(s: Shot) = when {
+        s.plate != null || s.plateLike -> Kind.PLATE
+        s.phone != null -> Kind.PHONE
+        s.km != null || s.dashboard -> Kind.DASH
+        else -> Kind.NONE
+    }
+
+    /**
+     * 셔터 누르기 직전 비추는 동안 읽은 화면들(frames)로 찍은 사진(photo)의 빈칸을 채움.
+     *  - 사진 종류는 사진 자체로 정함. 사진이 아무것도 못 읽었으면(로고만 등) 화면들에서 2번 이상 나온 종류
+     *  - 그 종류의 값만 채움 (번호판 사진에 주행거리가 들어가는 일 없게)
+     *  - 사진이 읽은 값은 절대 바꾸지 않음. 빈칸만, 화면 2장 이상에서 똑같이 읽힌 값으로
+     */
+    fun merge(photo: Shot, frames: List<Shot>): Shot {
+        val k = kind(photo).takeIf { it != Kind.NONE }
+            ?: frames.map(::kind).filter { it != Kind.NONE }.groupingBy { it }.eachCount()
+                .maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+            ?: return photo
+        val same = frames.filter { kind(it) == k }
+        fun <T> vote(xs: List<T?>): T? = xs.filterNotNull().groupingBy { it }.eachCount()
+            .maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+        return when (k) {
+            Kind.PLATE -> if (photo.plate != null) photo else vote(same.map { it.plate })?.let { p ->
+                Shot(plate = p, phone = null, km = null, dashboard = false, partialPlate = false) } ?: photo
+            Kind.PHONE -> if (photo.phone != null) photo else vote(same.map { it.phone })?.let { ph ->
+                Shot(plate = null, phone = ph, km = null, dashboard = false, partialPlate = false) } ?: photo
+            Kind.DASH -> if (photo.km != null) photo else vote(same.map { it.km })?.let { km ->
+                Shot(plate = null, phone = null, km = km, dashboard = false, partialPlate = false) } ?: photo
+            Kind.NONE -> photo
+        }
+    }
 }

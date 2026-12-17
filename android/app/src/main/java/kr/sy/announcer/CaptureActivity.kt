@@ -25,6 +25,8 @@ import androidx.activity.ComponentActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -272,7 +274,11 @@ class CaptureActivity : ComponentActivity() {
                     .setTargetRotation(display?.rotation ?: 0)
                     .build()
                 provider.unbindAll()
-                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, ic)
+                // 비추는 동안 화면을 계속 읽어 둠 (셔터 때 합침). 이 휴대폰이 세 가지를 같이 못 쓰면 빼고 엶
+                val ia = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                    .also { it.setAnalyzer(analyzeExec) { img -> analyze(img) } }
+                camera = try { provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, ic, ia) }
+                    catch (_: Exception) { provider.unbindAll(); provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, ic) }
                 capture = ic
             } catch (e: Exception) { toast("카메라를 열지 못했습니다: ${e.message}") }
         }, ContextCompat.getMainExecutor(this))
@@ -285,7 +291,9 @@ class CaptureActivity : ComponentActivity() {
         if (busy) return
         busy = true
         val tmp = File(cacheDir, "shot_${System.currentTimeMillis()}.jpg")
+        pressAt = System.currentTimeMillis()
         focusThen { take(ic, tmp) { ok ->
+            shotAt = System.currentTimeMillis()
             if (!ok) { busy = false; tmp.delete(); return@take }
             try {
                 reader.process(InputImage.fromFilePath(this, Uri.fromFile(tmp)))
@@ -294,6 +302,36 @@ class CaptureActivity : ComponentActivity() {
             } catch (_: Exception) { sort(tmp, ""); busy = false }
         } }
     }
+
+    // ───────── 비추는 동안 읽기 (사장님 아이디어 2026-12-17) ─────────
+    //  1초에 3번쯤 화면을 읽어 두고, 셔터를 누르면 직전 2.5초 동안 읽은 것과 찍은 사진을 합침 (ShotText.merge)
+    private val analyzeExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val frames = java.util.concurrent.ConcurrentLinkedDeque<Pair<Long, ShotText.Shot>>()
+    @Volatile private var frameBusy = false
+    @Volatile private var lastFrame = 0L
+    /** 셔터를 누른 때와 사진이 찍힌 때 */
+    private var pressAt = 0L; private var shotAt = 0L
+
+    private fun analyze(img: ImageProxy) {
+        val now = System.currentTimeMillis()
+        if (frameBusy || now - lastFrame < 300) { img.close(); return }
+        frameBusy = true; lastFrame = now
+        val bmp = try { img.toBitmap() } catch (_: Exception) { null }
+        val rot = img.imageInfo.rotationDegrees
+        img.close()
+        if (bmp == null) { frameBusy = false; return }
+        reader.process(InputImage.fromBitmap(bmp, rot))
+            .addOnSuccessListener { t ->
+                frames.addLast(now to ShotText.read(t.text, carKnown = true, kmFilled = false))
+                while (frames.peekFirst()?.let { now - it.first > 4000 } == true) frames.pollFirst()
+            }
+            .addOnCompleteListener { frameBusy = false }
+    }
+
+    /** 셔터 직전 2.5초 ~ 찍힌 순간에 읽은 화면들 */
+    private fun recentFrames(): List<ShotText.Shot> = frames.filter { it.first in (pressAt - 2500)..shotAt }.map { it.second }
+
+    override fun onDestroy() { super.onDestroy(); analyzeExec.shutdown() }
 
     /** 전화번호·주행거리를 읽을 때 차번호 칸에 있던 번호 (다른 차 번호판을 찍으면 그 값만 지움) */
     private var phoneFor = ""; private var kmFor = ""
@@ -407,7 +445,9 @@ class CaptureActivity : ComponentActivity() {
     private fun sort(tmp: File, text: String, kmAlt: String? = null) {
         val got = ArrayList<String>()
         // 글자 나누기는 ShotText 한 곳에서 (테스트로 찍는 순서·사진 종류별 결과를 미리 확인)
-        val shot = ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank())
+        // 찍은 사진이 못 읽은 칸은 비추는 동안 2번 이상 똑같이 읽힌 값으로 채움 (사진이 읽은 값은 안 바꿈)
+        val near = recentFrames(); frames.clear()
+        val shot = ShotText.merge(ShotText.read(text, carKnown = target() != null, kmFilled = !kmEdit.text.isNullOrBlank()), near)
         val plate = shot.plate; val phone = shot.phone; val km = shot.km
         if (plate != null) {
             // 다른 차 번호판을 찍음 = 다른 차: 앞 차의 전화번호·주행거리가 섞이지 않게 비움
