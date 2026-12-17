@@ -14,8 +14,6 @@ object ShotText {
     /** 계기판이 확실한 글자 (숫자를 못 읽었을 때 '계기판 못 읽음' 안내용) */
     private val DASH = Regex("(?i)\\bkm\\b|ODO|TRIP|r/min|rpm|x1000|㎞")
 
-    /** 계기판에서 볼 수 있는 글자 (km 글자가 안 읽혀도 계기판이라고 볼 근거). 번호판 사진에는 이런 글자가 없음 */
-    private val DASH_WIDE = Regex("(?i)\\bODO\\b|\\bTRIP\\b|(?<![A-Za-z])km\\b|㎞|주행|연비|\\brpm\\b|r/min|x1000|\\bMPH\\b|℃|°C|\\bAVG\\b|L/100")
 
     class Shot(
         val plate: String?, val phone: String?, val km: String?,
@@ -43,9 +41,8 @@ object ShotText {
         val partial = plate == null && PARTIAL.containsMatchIn(text)
         // 번호판(일부라도)·전화번호가 보이면 주행거리는 절대 안 읽음
         // 아직 차를 모르면 km 글자가 안 읽혀도 계기판 글자(연비·TRIP·℃ …)가 있을 때만 큰 숫자를 주행거리로 봄
-        val lenient = !carKnown && !kmFilled && DASH_WIDE.containsMatchIn(text)
         val digitsOnly = if (plate == null && phone == null && !partial) plateDigits(text) else null
-        val odo = if (plate == null && phone == null && !partial && digitsOnly == null) odo(text, lenient) else null
+        val odo = if (plate == null && phone == null && !partial && digitsOnly == null) odo(text) else null
         val km = odo?.first
         return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text), partialPlate = partial, plateDigits = digitsOnly)
     }
@@ -88,10 +85,10 @@ object ShotText {
     }
 
     /** 계기판 주행거리: 'km'·'ODO' 가 보이는 사진에서만 (정비 사진 속 부품 번호를 잘못 읽지 않게) */
-    fun odometer(text: String, lenient: Boolean = false): String? = odo(text, lenient)?.first
+    fun odometer(text: String): String? = odo(text)?.first
 
     /** (주행거리, km 바로 옆에서 읽었는지) */
-    private fun odo(text0: String, lenient: Boolean): Pair<String, Boolean>? {
+    private fun odo(text0: String): Pair<String, Boolean>? {
         // 바깥 온도(10°C, -5℃, '10 °c', '10 c')는 먼저 지움 → 주행거리 숫자에 붙어 읽히지 않게
         val text = text0.replace(TEMP, " ")
         // 계기판 숫자 글꼴(7세그먼트)은 글자로 잘못 읽히기 쉬움: B→8, S·$→5, O·D→0, Z→2, A→4, T→7 …
@@ -127,19 +124,9 @@ object ShotText {
                 raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
             }
         }
-        val near = cands.maxOrNull()
-        if (near == null && !lenient && !Regex("(?i)\\bODO\\b|(?<![A-Za-z])km\\b|㎞|주행").containsMatchIn(text)) return null
-        // km 옆이 아니어도 계기판의 4~7자리 정수 중 가장 큰 것 (x1000 r/min 같은 눈금·시계·날짜·소수는 뺌)
-        val far = Regex("(?<![\\d.:xX×])(\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![\\d:]|\\.\\d|\\s*r/?min|\\s*rpm)")
-            .findAll(fixWords(text)).map { it.groupValues[1].filter(Char::isDigit) }.mapNotNull { it.toLongOrNull() }
-            .filter { it in 1000..2_000_000 && it % 1000 != 0L }.maxOrNull()
-        // 총 주행거리는 계기판에서 가장 큰 숫자: km 옆 숫자(구간거리 261.0 이 점 없이 '2610 km'로 읽히기도 함)보다
-        // 더 큰 숫자가 따로 있으면 그게 총 주행거리 (156564 실제 사례)
-        return when {
-            near != null && (far == null || far <= near) -> near.toString() to true
-            far != null -> far.toString() to false
-            else -> null
-        }
+        // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시. km 앞 숫자가 없으면 아무것도 안 넣음
+        return cands.filter { it >= 1000 }.maxOrNull()?.let { it.toString() to true }
+    }
     }
 
 

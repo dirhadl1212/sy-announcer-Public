@@ -53,17 +53,6 @@ class ShotTextTest {
         assertEquals("87472", ShotText.read("주행가능거리 671 km\nODO 87472 km", false, false).km)
     }
 
-    @Test fun km_글자가_안읽힌_계기판_차를_모를때() {
-        // km 가 안 읽혔어도 계기판 글자(연비·TRIP·℃)가 있으면 주행거리로 (계기판 먼저 찍기)
-        assertEquals("87472", ShotText.read("평균연비 12.3\n87472\n23℃", false, false).km)
-        assertEquals("87472", ShotText.read("TRIP 55.3\n87472", false, false).km)
-    }
-
-    @Test fun km_글자가_안읽힌_계기판_차를_알때는_안읽음() {
-        // 차를 알면 정비 사진일 수 있으니 예전처럼 확실할 때만
-        assertNull(ShotText.read("평균연비 12.3\n87472\n23℃", true, false).km)
-    }
-
     @Test fun 숫자_못읽은_계기판은_계기판으로_표시() {
         val s = ShotText.read("ODO km\nTRIP", false, false)
         assertNull(s.km); assertTrue(s.dashboard)
@@ -93,6 +82,32 @@ class ShotTextTest {
         return Triple(plate, phone, km)
     }
 
+    // ── 규칙 (사장님 확인 2026-12-17) ──
+    //  계기판: 'km' 바로 앞 숫자만, 1,000 미만 무시, km 앞 숫자가 없으면 아무것도 안 넣음
+    //  안 읽는 것: 온도, 구간거리(소수점), 주행가능거리, 속도계 눈금, rpm 눈금, 시계, 기어, 연비
+    @Test fun 규칙_계기판() {
+        assertEquals("156564", ShotText.read("P 10 °c 156564km", false, false).km)
+        // km 앞 숫자가 없으면 비움 (가장 큰 숫자를 고르지 않음)
+        assertNull(ShotText.read("평균연비 12.3\n87472\n23℃", false, false).km)
+        assertNull(ShotText.read("TRIP A\n2610 km\n156564", true, false).km?.takeIf { it == "156564" })
+        // 1,000 미만 무시
+        assertNull(ShotText.read("주행가능거리 671 km", false, false).km)
+        assertNull(ShotText.read("TRIP 55.3 km\n320 km", false, false).km)
+        // 속도계 눈금 (km/h), rpm 눈금, 시계, 연비
+        assertNull(ShotText.read("20\n40\n60\n80\n100\n120\n140\n160 km/h", false, false).km)
+        assertNull(ShotText.read("x1000r/min\n1 2 3 4 5 6 7\n12:30\n12.3 km/L", false, false).km)
+        assertEquals("156564", ShotText.read("20 40 60 80 100 120 km/h\n12:30\nP\n10 °c 156564km", false, false).km)
+        // 구간거리(점 빠짐) 와 총 주행거리가 둘 다 km 옆이면 큰 쪽
+        assertEquals("156564", ShotText.read("TRIP 2610 km\n156564 km", false, false).km)
+        assertEquals("156564", ShotText.read("156 564 km\nTRIP 2610 km", false, false).km)
+    }
+
+    @Test fun 규칙_번호판에서는_주행거리_없음() {
+        for (t in listOf("KIN 144 2951", "KIA\n14러 2951", "서울 41\n너 8965", "SORENTO\n12가 3456", "1234")) {
+            assertNull(t, ShotText.read(t, false, false).km)
+        }
+    }
+
     @Test fun 찍는_순서_상관없음() {
         val plate = "39도 9324"; val dash = "ODO 87472 km\n23℃"; val tel = "010-2345-6789"
         val want = Triple("39도9324", "01023456789", "87472")
@@ -102,28 +117,6 @@ class ShotTextTest {
             assertEquals(want, fill(listOf(tel, dash, plate), floating))
             assertEquals(want, fill(listOf(dash, tel, plate), floating))
         }
-    }
-
-    @Test fun 계기판_km_안읽혀도_먼저_찍으면_읽힘() {
-        val dash = "평균연비 12.3\n87472\nTRIP"
-        assertEquals("87472", fill(listOf(dash, "39도 9324"), floating = false).third)
-        // 번호판 먼저, 그다음 반쪽만 읽힌 번호판을 또 찍어도 주행거리 안 생김
-        assertNull(fill(listOf("39도 9324", "39 9324"), floating = false).third)
-        assertNull(fill(listOf("39 9324", "399324"), floating = false).third)
-    }
-
-    // ── 실제 사례 (2026-12-17): 실제 156564 인데 2610 이 들어감 ──
-    @Test fun 구간거리_점이_빠져도_총주행거리를_고름() {
-        // TRIP 261.0 km 의 점이 안 읽혀 '2610 km' 가 되고, 총 주행거리 156564 옆 km 는 안 읽힌 경우
-        assertEquals("156564", ShotText.read("TRIP A\n2610 km\n156564", false, false).km)
-        assertEquals("156564", ShotText.read("2610 km\nODO 156564", true, false).km)
-        assertEquals("156564", ShotText.read("TRIP 2610 km\n156564 km", false, false).km)
-        assertEquals("156564", ShotText.read("156 564 km\nTRIP 2610 km", false, false).km)
-    }
-
-    @Test fun 확실하지_않은_주행거리는_표시() {
-        assertTrue(ShotText.read("ODO 156564 km", false, false).kmSure)
-        assertEquals(false, ShotText.read("TRIP A\n2610 km\n156564", false, false).kmSure)
     }
 
     @Test fun 상자_글씨를_숫자로_바꾸지_않음() {
