@@ -210,6 +210,9 @@ class ShotTextTest {
         assertTrue(s.plateLike)
         assertEquals("14" to "2951", ShotText.read("KIA) 142951-", true, false).glued)
         assertEquals("142" to "2951", ShotText.read("1422951", true, false).glued)
+        // 끊긴 전화번호는 번호판 숫자가 아님
+        assertNull(ShotText.read("010-5515-", true, false).plateDigits)
+        assertNull(ShotText.read("0105515", true, false).glued)
     }
 
     @Test fun 번호판처럼_보이는_사진() {
