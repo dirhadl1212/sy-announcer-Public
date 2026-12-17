@@ -51,12 +51,13 @@ object ShotText {
     }
 
     /**
-     * 한글이 빠진 번호판: 한 줄이 '14 2951', '142 2951 -' 처럼 (2~3자리)(띄어쓰기·기호)(4자리) 뿐일 때.
+     * 한글이 빠지거나 번호판에 없는 글자로 읽힌 번호판: 한 줄이 '14 2951', '14리2951', '142 2951 -' 처럼 (2~3자리)(띄어쓰기·기호)(4자리) 뿐일 때.
      * 계기판·부품 번호와 헷갈리지 않게 그 줄에 다른 숫자·글자가 거의 없어야 함
      */
     fun plateDigits(text: String): Pair<String, String>? {
         if (DASH.containsMatchIn(text)) return null
-        val re = Regex("^[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9A-Za-z가-힣\\s]\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
+        // 가운데는 띄어쓰기·기호, 또는 잘못 읽힌 글자 1~2개 ('러'를 '리'·'Ef'로 읽는 등)
+        val re = Regex("^[^0-9A-Za-z가-힣]{0,3}(\\d{2,3})(?:\\s+|\\s*[^0-9\\s]{1,2}\\s*)(\\d{4})[^0-9A-Za-z가-힣]{0,3}$")
         return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
     }
 

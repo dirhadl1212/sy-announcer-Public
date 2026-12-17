@@ -172,4 +172,15 @@ class ShotTextTest {
         val p = arrayOf(row(1), row(1), row(0), row(2), row(3), row(0), row(4), row(5), row(6), row(6), row(0), row(1))
         assertEquals("14무2951", PlateModel.decode(p, labels).first)
     }
+
+    // ── 실제 사례 (2026-12-17): '러'를 못 읽음 + KIA 로고를 'KIN'으로 읽음 ──
+    @Test fun 러를_다른_글자로_읽은_번호판() {
+        for (t in listOf("14리2951", "14 리 2951", "KIN\n14리 2951", "14Ef 2951", "KIN\n14 2951")) {
+            val s = ShotText.read(t, carKnown = false, kmFilled = false)
+            assertEquals(t, "14" to "2951", s.plateDigits); assertNull(t, s.km)
+        }
+        // '러'를 제대로 읽으면 그대로 번호판
+        assertEquals("14러2951", ShotText.read("KIN\n14러 2951", false, false).plate)
+        assertEquals("14러2951", ShotText.acceptModel("14러2951", "KIN\n14리 2951"))
+    }
 }
