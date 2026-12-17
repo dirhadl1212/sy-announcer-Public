@@ -79,7 +79,6 @@ object ShotText {
 
     /** 번호판 앞자리: 두 자리, 또는 세 자리면 0으로 시작하지 않음 (010·011 … 전화번호 앞자리 빼기) */
     private fun okFront(f: String) = f.length == 2 || (f.length == 3 && f[0] != '0')
-    }
 
     /** 바깥 온도 표시 */
     private val TEMP = Regex("(?<![0-9])-?\\d{1,2}(?:\\.\\d)?\\s*(?:°|º|˚|o|O)?\\s*(?:[cC]|℃)(?![A-Za-z])")
