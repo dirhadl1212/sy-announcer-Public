@@ -62,6 +62,9 @@ object ShotText {
         return text.lines().firstNotNullOfOrNull { l -> re.find(l.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
     }
 
+    /** 바깥 온도 표시 */
+    private val TEMP = Regex("(?<![0-9])-?\\d{1,2}(?:\\.\\d)?\\s*(?:°|º|˚|o|O)?\\s*(?:[cC]|℃)(?![A-Za-z])")
+
     /** 휴대폰 번호: 글자 인식이 헷갈리는 글자(O→0, l→1, S→5 …)를 고치고, 띄어쓰기·하이픈 무시하고 찾음 */
     fun findPhone(text: String): String? {
         // 숫자 옆에 붙은 O·I·l 만 0·1로 고침 (그 밖의 글자는 그대로 → 엉뚱한 번호를 만들지 않음)
@@ -88,7 +91,9 @@ object ShotText {
     fun odometer(text: String, lenient: Boolean = false): String? = odo(text, lenient)?.first
 
     /** (주행거리, km 바로 옆에서 읽었는지) */
-    private fun odo(text: String, lenient: Boolean): Pair<String, Boolean>? {
+    private fun odo(text0: String, lenient: Boolean): Pair<String, Boolean>? {
+        // 바깥 온도(10°C, -5℃, '10 °c', '10 c')는 먼저 지움 → 주행거리 숫자에 붙어 읽히지 않게
+        val text = text0.replace(TEMP, " ")
         // 계기판 숫자 글꼴(7세그먼트)은 글자로 잘못 읽히기 쉬움: B→8, S·$→5, O·D→0, Z→2, A→4, T→7 …
         fun fix(t: String) = t.map { c -> when (c) {
             'O', 'o', 'D', 'Q', '〇' -> '0'; 'I', 'l', '|', '!', 'i' -> '1'; 'Z', 'z' -> '2'
@@ -109,7 +114,9 @@ object ShotText {
             // 'km' 앞의 숫자 (띄어 읽힌 숫자 87 472 도 붙여서). 소수점 있는 건 구간거리(55.3 km)라 뺌
             val line = src.replace(Regex("[Kk][Mm]|㎞"), "km") // km 글자는 고치지 않게 먼저 표시
             val fixed = fixWords(line.replace("km", " \u0000")).replace(" \u0000", "km")
-            Regex("([0-9][0-9 ,.]{1,10}[0-9])").findAll(fixed).forEach { m ->
+            // km 바로 앞 숫자 하나만: 붙은 숫자(156564) 또는 세 자리씩 띄어·쉼표로 끊긴 숫자(87 472, 156,564)
+            //  → '10 156564' 처럼 앞의 다른 숫자(온도 등)는 붙이지 않음
+            Regex("(?<![0-9])(\\d{1,3}(?:[ ,]\\d{3})+(?![0-9])|\\d+(?:\\.\\d+)?)").findAll(fixed).forEach { m ->
                 val after = fixed.substring(m.range.last + 1)
                 if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
                 val raw = m.value.replace(" ", "")

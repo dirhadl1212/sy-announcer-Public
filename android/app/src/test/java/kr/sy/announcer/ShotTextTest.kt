@@ -192,4 +192,19 @@ class ShotTextTest {
         assertEquals("14러2951", ShotText.acceptModel("14러2951", "KIN 144 2951"))
         assertNull(ShotText.read("KIN 144 2951", false, false).km)
     }
+
+    // ── 실제 사례 (2026-12-17): 계기판 '10°C 156564km' 의 온도 10 을 주행거리에 붙여 읽음 ──
+    @Test fun 온도는_주행거리가_아님() {
+        for (t in listOf("10 °c 156564km", "10°C 156564 km", "10 c 156564km", "10℃ 156564km", "-5℃ 156564km",
+                "10 156564km", "P 10 °c 156564km", "10°c\n156564km", "문 열림\nP\n10 °c 156564km")) {
+            assertEquals(t, "156564", ShotText.read(t, carKnown = false, kmFilled = false).km)
+            assertEquals(t, "156564", ShotText.read(t, carKnown = true, kmFilled = false).km)
+        }
+    }
+
+    @Test fun km_앞_띄어읽힌_숫자는_세자리씩만_붙임() {
+        assertEquals("87472", ShotText.read("87 472 km", false, false).km)
+        assertEquals("156564", ShotText.read("156 564 km", false, false).km)
+        assertEquals("156564", ShotText.read("156,564km", false, false).km)
+    }
 }
