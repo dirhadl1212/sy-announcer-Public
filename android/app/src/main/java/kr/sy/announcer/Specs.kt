@@ -40,8 +40,9 @@ object Specs {
         fun isBlank() = rows().isEmpty()
     }
 
-    /** 차대번호(VIN) — 한국차(K로 시작)를 우선으로 17자리를 찾음 */
-    private val VIN = Regex("\\bK[A-HJ-NPR-Z0-9]{16}\\b")
+    /** 차대번호(VIN) — 한국차(K로 시작) 17자리. \b는 한글 옆에서 엔진마다 다르게 동작하므로 쓰지 않고
+     *  앞뒤가 영문·숫자가 아닌 경우만(한글·구두점·문자열 끝) 매칭 */
+    private val VIN = Regex("(?<![A-Z0-9])K[A-HJ-NPR-Z0-9]{16}(?![A-Z0-9])")
     private val DISP = Regex("(?<!\\d)([1-6]\\.[0-9])(?!\\d)")
 
     private val FUELS = listOf(
