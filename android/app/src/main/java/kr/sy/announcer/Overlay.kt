@@ -67,6 +67,14 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         setPadding(dp(18f), dp(8f), dp(18f), dp(8f))
     }
     private val srcView = TextView(svc).apply { textSize = 12.5f; setTextColor(SUB); setPadding(dp(2f), dp(6f), 0, dp(4f)) }
+    // 카호스가 유료로 잠가 둔 차량 제원을 공개 자료로 대신 보여 주는 칸
+    private val specView = TextView(svc).apply {
+        textSize = 13f; setTextColor(INK)
+        setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        background = round(Color.WHITE, 8f, 1, Color.parseColor("#D7DCD2"))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) }
+        visibility = View.GONE
+    }
     private val chipRow = LinearLayout(svc).apply { orientation = LinearLayout.HORIZONTAL }
     private val chipScroll = HorizontalScrollView(svc).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) }
     private val autoBtn = TextView(svc).apply {
@@ -128,7 +136,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
-        addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
+        addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(specView); addView(phoneRow)
         addView(doneBtn); addView(checkBtn); addView(photoRow); addView(missBtn); addView(stopBtn); addView(logView)
     }
 
@@ -235,8 +243,10 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         attached = false
     }
 
-    fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean, phone: String?) {
+    fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean, phone: String?, specText: String? = null) {
         currentPlate = plate
+        if (specText != null) { specView.text = specText; specView.visibility = View.VISIBLE }
+        else specView.visibility = View.GONE
         // 차번호만 있으면 전화·문자 버튼은 항상 보임 (번호가 화면에 없으면 휴대폰 연락처에서 찾음)
         if (plate != null) {
             phoneView.text = if (phone != null) Phones.pretty(phone) else "연락처에서 찾기"
