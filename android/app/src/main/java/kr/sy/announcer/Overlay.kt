@@ -157,9 +157,9 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         smsBtn.setOnClickListener { svc.smsCustomer() }
         photoBtn.setOnClickListener { svc.photoCustomer() }
         camBtn.setOnClickListener { CaptureActivity.open(svc) }
-        // 휴대폰: [📸 카메라][📷 사진 문자] 한 줄, 태블릿: 사진 문자만
+        // 카메라가 있는 기기(휴대폰·태블릿 모두): [📸 카메라][📷 사진 문자] 한 줄
         photoRow.removeAllViews()
-        if (Contact.isPhone(svc)) {
+        if (svc.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) {
             camBtn.layoutParams = LinearLayout.LayoutParams(0, dp(52f), 1f).apply { topMargin = dp(8f); rightMargin = dp(6f) }
             photoBtn.layoutParams = LinearLayout.LayoutParams(0, dp(52f), 1f).apply { topMargin = dp(8f) }
             photoBtn.text = "📷 사진 문자"

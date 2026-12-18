@@ -334,6 +334,19 @@ object Contact {
     fun handle(ctx: Context, action: String, plate: String?, phone0: String, info0: String = ""): Int {
         var phone = phone0
         var info = info0
+        // 태블릿에서 직접 찍은 정비 사진이 있으면: 휴대폰이 태블릿에서 사진을 받아 가서 보냄 (카호스·PC 필요 없음)
+        if (action == "photo" && plate != null && !Prefs(ctx).forward && phoneOnline()) {
+            val shots = LocalPhotos.list(ctx, plate)
+            if (shots.isNotEmpty()) {
+                val mobile = phone.ifBlank { PhotoCache.get(plate)?.optString("mobile")?.filter(Char::isDigit).orEmpty() }
+                val names = JSONArray().apply { shots.forEach { put(it.name) } }
+                inbox.offer(JSONObject().put("action", "photo").put("plate", plate).put("phone", mobile)
+                    .put("info", JSONObject().put("mobile", mobile).put("hubShots", names).toString())
+                    .put("at", System.currentTimeMillis()))
+                hubSay("${Plates.pretty(plate)} 태블릿에서 찍은 정비 사진 ${shots.size}장을 휴대폰으로 넘겼습니다.", false)
+                return 200
+            }
+        }
         // 태블릿(중심 기기): PC에 카호스 목록을 새로 받아 오라고 시킨 뒤 최신 사진으로 휴대폰에 넘김
         if (action == "photo" && plate != null && !Prefs(ctx).forward && phoneOnline()) {
             photoViaPc(plate, phone, info)
@@ -373,7 +386,11 @@ object Contact {
             "sms" -> openSms(ctx, plate ?: "", phone, info, pressedHere = false)
             "save" -> if (!plate.isNullOrBlank()) saveHere(ctx, plate, phone, info)
             "lookup" -> if (!plate.isNullOrBlank()) lookupHere(ctx, plate, info)
-            "photo" -> if (!plate.isNullOrBlank()) PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
+            "photo" -> if (!plate.isNullOrBlank()) {
+                val hub = try { JSONObject(info).optJSONArray("hubShots") } catch (_: Exception) { null }
+                if (hub != null && hub.length() > 0) fetchHubShots(ctx, plate, phone, info, hub)
+                else PhotoMms.send(ctx, plate, phone.ifBlank { null }, info)
+            }
             "status" -> Status.post(info, false)
             "alert" -> Guard.notifyHere(ctx, info)
             "missed" -> missedHere(ctx)
@@ -472,6 +489,44 @@ object Contact {
                     Thread.sleep(3000)
                 }
             }
+        }
+    }
+
+    /** 휴대폰: 태블릿에서 찍은 정비 사진을 받아 와 이 휴대폰 보관함에 넣고 보냄 (받은 사진은 태블릿에서 지움) */
+    private fun fetchHubShots(ctx: Context, plate: String, phone: String, info: String, names: JSONArray) {
+        val app = ctx.applicationContext
+        thread(name = "hub-shots") {
+            val p = Prefs(app)
+            val code = java.net.URLEncoder.encode(p.forwardCode, "UTF-8")
+            val pl = java.net.URLEncoder.encode(plate, "UTF-8")
+            val got = ArrayList<String>()
+            relayStatus(app, "${Plates.pretty(plate)} 태블릿 사진 ${names.length()}장 받는 중…")
+            for (i in 0 until names.length()) {
+                val name = names.optString(i)
+                try {
+                    val c = URL(base(p.forwardHost) + "/shot?code=$code&plate=$pl&name=" + java.net.URLEncoder.encode(name, "UTF-8"))
+                        .openConnection() as HttpURLConnection
+                    c.connectTimeout = 5000; c.readTimeout = 30_000
+                    if (c.responseCode == 200) {
+                        val bytes = c.inputStream.use { it.readBytes() }
+                        if (bytes.isNotEmpty()) {
+                            LocalPhotos.newFile(app, plate).writeBytes(bytes)
+                            got.add(name)
+                            Thread.sleep(2)
+                        }
+                    }
+                    c.disconnect()
+                } catch (_: Exception) {}
+            }
+            if (got.isEmpty()) {
+                val msg = "${Plates.pretty(plate)} 태블릿에서 사진을 받지 못했습니다. 같은 와이파이인지 확인하고 다시 눌러 주세요."
+                Status.post(msg, false); relayStatus(app, msg)
+                return@thread
+            }
+            // 받아 온 사진은 태블릿에서 지움 (두 번 안 나가게). 이제 이 휴대폰 보관함에 있으니 실패해도 다시 누르면 됨
+            post(p.forwardHost, "/shotsdone", JSONObject().put("code", p.forwardCode).put("plate", plate)
+                .put("names", JSONArray().apply { got.forEach { put(it) } })) {}
+            PhotoMms.send(app, plate, phone.ifBlank { null }, info)
         }
     }
 
