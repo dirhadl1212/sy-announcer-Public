@@ -295,7 +295,11 @@ class Intake(
             say("$plate 기존 고객 '${byPlate.text}' 연결")
             click(byPlate)
         } else {
-            click(exact(root(), "신규 고객 추가") ?: throw Stop("'신규 고객 추가'를 못 찾음"))
+            // 검색 결과가 없으면 카호스는 '+ "01012345678" 신규 등록' 줄을 보여 줌 (사장님 확인 2026-12-18) → 그걸 누름.
+            // 그 줄이 없을 때만 위쪽 '신규 고객 추가'
+            val add = waitNode(2500) { r -> newCustomerRow(r) } ?: exact(root(), "신규 고객 추가")
+                ?: throw Stop("'신규 등록'·'신규 고객 추가'를 못 찾음")
+            click(add)
             waitNode(6000) { r -> if (isCustomerForm(r)) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
             fillNewCustomer(snippet)
         }
@@ -307,6 +311,14 @@ class Intake(
         }
         waitNode(10000) { r -> dialogs(r); detail(r) } ?: throw Stop("고객 등록 후 정비 화면으로 안 돌아옴")
         sleep(250)
+    }
+
+    /** 고객 검색 결과 없음 줄: '+ "01012345678" 신규 등록' (글자가 한 칸이든 나뉘어 있든) */
+    private fun newCustomerRow(r: AccessibilityNodeInfo): AccessibilityNodeInfo? = all(r).firstOrNull { n ->
+        !n.isEditable && listOfNotNull(n.text, n.contentDescription).any { x ->
+            val t = x.toString().replace(" ", "")
+            t.contains("신규등록") && !t.contains("신규등록하기")
+        }
     }
 
     /** 신규 고객(고객 등록) 입력 화면인지: '거래처명' 칸 이름과 입력칸 두 개 이상 */

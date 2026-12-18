@@ -68,6 +68,30 @@ class SyntheticIntakeTest {
         assertEquals("재생 기록:\n" + again.log.joinToString("\n"), "ok", r2)
     }
 
+    // 실제 카호스 (2026-12-18 사장님 화면): 전화번호로 검색해 없으면 '신규 고객 추가'는 없고 '+ "010…" 신규 등록' 줄만 보임
+    @Test fun 신규고객_검색결과없음_신규등록_줄을_누름() {
+        val screens = newCarScreens().toMutableList()
+        screens[5] = screen("고객 목록 검색") { edit(value = "01012345678"); text("전체 고객 872명"); button("\"01012345678\" 신규 등록") }
+        val fake = FakeCarhos(screens)
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2, "12가3456")
+            .rule(2, "click", "등록하기", 3)
+            .rule(3, "click", "고객 등록", 4)
+            .rule(4, "settext", "입력칸(고객 검색)", 5)
+            .rule(5, "click", "\"01012345678\" 신규 등록", 6)
+            .rule(6, "click", "등록", 7)
+            .rule(7, "click", "주행거리 입력", 8)
+            .rule(8, "click", "저장", 7)
+            .rule(7, "click", "입고완료", 9)
+            .rule(9, "click", "입고완료하기", 10)
+        val says = ArrayList<String>()
+        val result = intake(fake, "12가3456", "01012345678", "54321", says).execute()
+        assertEquals("멈춤 — 기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n"), "ok", result)
+        assertTrue(fake.log.joinToString("\n"), fake.log.any { it.contains("← '쏘렌토3456'") })
+        assertTrue(fake.log.joinToString("\n"), fake.log.any { it.contains("← '01012345678'") })
+        assertEquals(10, fake.current)
+    }
+
     @Test fun 멈추면_화면_기록을_남김() {
         // '등록하기'를 눌러도 새 정비 화면이 안 열리는 카호스 → 멈춤 + 기록
         val fake = FakeCarhos(newCarScreens())
