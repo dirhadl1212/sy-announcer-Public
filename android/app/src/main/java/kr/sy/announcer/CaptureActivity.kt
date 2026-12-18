@@ -31,6 +31,14 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.common.InputImage
@@ -43,6 +51,7 @@ import java.io.File
  *  - 번호판·전화번호·계기판(km) 사진 → 입고 정보로 읽고 사진은 바로 지움 (고객에게 절대 안 나감)
  *      세 가지가 다 모이면 카호스 입고 등록 자동 시작
  *  - 그 밖의 사진 → 정비 사진: 플로팅 창에 잡힌 차번호에 자동 저장 → '고객에게 보내기'로 사진 문자
+ *  - '영상' 버튼 → 셔터로 녹화 시작/멈춤. 문자 한 통 크기 안에서 자동으로 멈춤 → 사진과 같이 고객에게 문자로
  */
 class CaptureActivity : ComponentActivity() {
     companion object {
@@ -77,6 +86,12 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var reg: Button
     private var camera: Camera? = null
     private lateinit var zoomBar: SeekBar
+    private lateinit var videoBtn: Button
+    /** 영상 모드 (셔터 = 녹화 시작/멈춤) */
+    private var videoMode = false
+    private var videoCap: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    private var recStart = 0L
     private var busy = false
     private var started = false
     private val reader by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
@@ -169,7 +184,7 @@ class CaptureActivity : ComponentActivity() {
                     pending().lastOrNull()?.let { it.delete(); toast("맡아 둔 마지막 사진을 지웠습니다") }
                     refresh(); return@setOnClickListener
                 }
-                if (LocalPhotos.deleteLast(this@CaptureActivity, p)) toast("마지막 정비 사진을 지웠습니다")
+                if (recording == null && LocalPhotos.deleteLast(this@CaptureActivity, p)) toast("마지막 정비 사진(영상)을 지웠습니다")
                 refresh()
             }
         }
@@ -181,7 +196,7 @@ class CaptureActivity : ComponentActivity() {
         shutter = Button(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(6f), Color.parseColor("#1F5FA8")) }
             stateListAnimator = null
-            setOnClickListener { shoot() }
+            setOnClickListener { if (videoMode) toggleRecord() else shoot() }
         }
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.addView(undo, LinearLayout.LayoutParams(dp(84f), dp(64f)))
@@ -192,6 +207,13 @@ class CaptureActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18f), dp(6f), dp(18f), dp(6f)); setBackgroundColor(Color.parseColor("#66000000"))
         }
+        videoBtn = Button(this).apply {
+            text = "🎥 영상"; textSize = 13f; setTextColor(Color.WHITE); isAllCaps = false; stateListAnimator = null
+            setTypeface(typeface, Typeface.BOLD); background = round(Color.parseColor("#5B6773"), 10f)
+            setPadding(dp(8f), 0, dp(8f), 0)
+            setOnClickListener { switchMode() }
+        }
+        zoomRow.addView(videoBtn, LinearLayout.LayoutParams(-2, dp(40f)).apply { rightMargin = dp(10f) })
         zoomRow.addView(TextView(this).apply { text = "－"; setTextColor(Color.WHITE); textSize = 20f })
         zoomBar = SeekBar(this).apply {
             max = 100
@@ -259,6 +281,7 @@ class CaptureActivity : ComponentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 6) { switchMode(); return } // 마이크: 허용 안 해도 소리 없이 영상은 찍음
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
         else { toast("카메라 권한을 허용해야 사진을 찍을 수 있습니다"); finish() }
     }
@@ -274,6 +297,18 @@ class CaptureActivity : ComponentActivity() {
                     .setTargetRotation(display?.rotation ?: 0)
                     .build()
                 provider.unbindAll()
+                if (videoMode) {
+                    // 영상: 문자로 보낼 거라 작게 (480p 정도, 낮은 화질) — 문자 한 통 크기에서 자동으로 멈춤
+                    val rec = Recorder.Builder()
+                        .setQualitySelector(QualitySelector.from(Quality.SD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+                        .setTargetVideoEncodingBitRate(400_000)
+                        .build()
+                    val vc = VideoCapture.withOutput(rec)
+                    camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, vc)
+                    videoCap = vc; capture = null
+                    return@addListener
+                }
+                videoCap = null
                 // 비추는 동안 화면을 계속 읽어 둠 (셔터 때 합침). 이 휴대폰이 세 가지를 같이 못 쓰면 빼고 엶
                 val ia = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                     .also { it.setAnalyzer(analyzeExec) { img -> analyze(img) } }
@@ -616,11 +651,87 @@ class CaptureActivity : ComponentActivity() {
         finish()
     }
 
+    // ───────── 영상 (2026-12-18) ─────────
+
+    /** 사진 ↔ 영상 바꾸기 */
+    private fun switchMode() {
+        if (recording != null) return toast("녹화 중입니다. 셔터를 눌러 먼저 멈춰 주세요")
+        if (!videoMode && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !askedMic) {
+            askedMic = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 6); return
+        }
+        videoMode = !videoMode
+        videoBtn.text = if (videoMode) "📷 사진" else "🎥 영상"
+        videoBtn.background = round(Color.parseColor(if (videoMode) "#C92A2A" else "#5B6773"), 10f)
+        shutterLook()
+        hintView.text = if (videoMode) "영상 모드: 셔터를 누르면 녹화, 다시 누르면 멈춤. 문자로 보내야 해서 ${maxSec()}초쯤에서 자동으로 멈춥니다.\n번호판·계기판은 '📷 사진'으로 찍어 주세요."
+            else "사진 모드로 돌아왔습니다."
+        startCamera()
+        refresh()
+    }
+    private var askedMic = false
+
+    private fun shutterLook(rec: Boolean = recording != null) {
+        shutter.background = GradientDrawable().apply {
+            shape = if (rec) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
+            if (rec) cornerRadius = dp(18f).toFloat()
+            setColor(if (videoMode) Color.parseColor("#E03131") else Color.WHITE)
+            setStroke(dp(6f), if (videoMode) Color.WHITE else Color.parseColor("#1F5FA8"))
+        }
+    }
+
+    /** 문자 한 통에 들어가는 영상 크기 (여유 두고) */
+    private fun videoLimit(): Long = (PhotoMms.maxMessageSize(this) - 60_000).toLong()
+    /** 대충 몇 초까지 찍히는지 (영상 400kbps + 소리) */
+    private fun maxSec() = (videoLimit() / 62_000).coerceAtLeast(3)
+
+    private fun toggleRecord() {
+        recording?.let { it.stop(); return }
+        val vc = videoCap ?: return toast("카메라 준비 중입니다")
+        val p = target() ?: return toast("어느 차 영상인지 모릅니다. 먼저 '📷 사진'으로 번호판을 찍거나 플로팅 창에 차가 있어야 합니다")
+        val tmp = File(cacheDir, "rec_${System.currentTimeMillis()}.mp4")
+        val out = FileOutputOptions.Builder(tmp).setFileSizeLimit(videoLimit()).build()
+        var prep = vc.output.prepareRecording(this, out)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) prep = prep.withAudioEnabled()
+        recStart = System.currentTimeMillis()
+        recording = prep.start(ContextCompat.getMainExecutor(this)) { e ->
+            when (e) {
+                is VideoRecordEvent.Start -> { shutterLook(true); tick() }
+                is VideoRecordEvent.Finalize -> {
+                    recording = null
+                    shutterLook(false)
+                    val full = e.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+                    val ok = (e.error == VideoRecordEvent.Finalize.ERROR_NONE || full) && tmp.length() > 0
+                    if (ok && System.currentTimeMillis() - recStart >= 1000) {
+                        val dst = LocalPhotos.newVideo(this, p)
+                        if (!tmp.renameTo(dst)) { tmp.copyTo(dst, true); tmp.delete() }
+                        hintView.text = (if (full) "문자 한 통 크기가 다 차서 자동으로 멈췄습니다.\n" else "") +
+                            "영상 저장 → ${Plates.pretty(p)} ('고객에게 보내기'로 사진과 같이 문자로 나갑니다)"
+                    } else {
+                        tmp.delete()
+                        hintView.text = if (ok) "영상이 너무 짧아 버렸습니다. 다시 찍어 주세요." else "영상 저장 실패 (오류 ${e.error})"
+                    }
+                    refresh()
+                }
+                else -> {}
+            }
+        }
+    }
+
+    /** 녹화 중 위에 시간 보여 주기 */
+    private fun tick() {
+        if (recording == null) return
+        val sec = (System.currentTimeMillis() - recStart) / 1000
+        repairView.text = "● 녹화 중 ${sec}초 / 약 ${maxSec()}초 — 셔터를 누르면 멈춤"
+        repairView.postDelayed({ tick() }, 500)
+    }
+
     // ───────── 정비 사진 보내기 ─────────
 
     private fun sendNow() {
         val p = target() ?: return toast("차번호가 없습니다 (번호판을 찍거나 카호스에서 차를 열어 주세요)")
-        if (LocalPhotos.count(this, p) == 0) return toast("${Plates.pretty(p)} 정비 사진이 없습니다")
+        if (recording != null) return toast("녹화 중입니다. 셔터를 눌러 먼저 멈춰 주세요")
+        if (LocalPhotos.count(this, p) == 0) return toast("${Plates.pretty(p)} 정비 사진·영상이 없습니다")
         val ps = try { PlateService.get(this) } catch (_: Exception) { null }
         val ph = if (ps?.currentPlate?.let(Plates::normalize) == p) ps.currentPhone.orEmpty()
             else phoneEdit.text.toString().filter(Char::isDigit)
@@ -644,6 +755,7 @@ class CaptureActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        recording?.stop() // 화면을 벗어나면 녹화 멈춤 (찍은 데까지 저장)
         if (!started) { keepPlate = plateEdit.text.toString(); keepPhone = phoneEdit.text.toString(); keepKm = kmEdit.text.toString(); keepAt = System.currentTimeMillis() }
         else { keepPlate = ""; keepPhone = ""; keepKm = ""; keepAt = 0 }
     }
@@ -651,7 +763,7 @@ class CaptureActivity : ComponentActivity() {
     private fun refresh() {
         val p = target()
         repairView.text = if (p == null) "정비 사진: 번호판을 찍으면 그 차에 저장" + pending().size.let { if (it > 0) " (맡아 둔 사진 ${it}장)" else "" }
-            else "정비 사진 → ${Plates.pretty(p)}  (${LocalPhotos.count(this, p)}장)"
+            else "정비 사진 → ${Plates.pretty(p)}  (${LocalPhotos.describe(LocalPhotos.list(this, p))})"
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
