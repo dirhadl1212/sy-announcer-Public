@@ -213,25 +213,10 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
             else -> "화면에서 차번호를 찾지 못했습니다."
         }
         val ph = currentPhone
-        overlay?.update(p, src, auto.candidates, manualPlate != null, ph, specText())
+        overlay?.update(p, src, auto.candidates, manualPlate != null, ph)
         scheduleSave(p)
         // 화면에 번호가 없으면 휴대폰 연락처에서 찾아서 표시
         if (p != null && ph == null && isCarhos(lastPkg)) Contact.lookup(this, p, snippet(p))
-    }
-
-    // 카호스가 유료로 잠가 둔 차량 제원을 화면 글만으로 계산해 오버레이에 띄움.
-    // render()가 자주 불리므로 화면 글이 바뀔 때만 다시 계산.
-    private var specScreen: String? = null
-    private var specCache: String? = null
-    private fun specText(): String? {
-        if (!isCarhos(lastPkg)) return null
-        if (screen == specScreen) return specCache
-        specScreen = screen
-        val sp = Specs.from(screen)
-        specCache = sp?.takeIf { !it.isBlank() }?.let {
-            "🔧 차량 제원\n" + it.rows().joinToString("\n") { r -> "${r.first}  ${r.second}" }
-        }
-        return specCache
     }
 
     // 같은 차량·번호가 3초 동안 그대로 보이면 휴대폰 연락처에 자동 저장 (잠깐 스친 화면은 저장 안 함)

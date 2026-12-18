@@ -51,6 +51,17 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://carhos.com/*",
+        "https://*.carhos.com/*"
+      ],
+      "js": [
+        "vehicle-specs.js",
+        "carhos-spec.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "commands": {
