@@ -92,6 +92,33 @@ class SyntheticIntakeTest {
         assertEquals(10, fake.current)
     }
 
+    // 실제 사례 (2026-12-19 스파크 06다0765): 입고 뒤 전화번호 사진 → '정보 추가'. 고객 미등록이라 전화번호로 찾고, 없어서 뒤4자리로도 찾고,
+    // '"0765" 신규 등록' → 이름 칸에 '0765'가 미리 들어간 새 고객 화면. 이름=스파크0765, 전화번호 넣고 등록까지 끝나야 함
+    @Test fun 정보추가_미등록고객_뒤4자리검색후_신규등록() {
+        val screens = listOf(
+            /*0*/ screen("그 차 화면") { button("입고완료"); text("06다0765"); text("쉐보레 스파크"); text("차량 정보"); text("고객 정보"); text("미등록"); button("고객 등록") },
+            /*1*/ screen("고객 목록") { edit(hint = "고객 검색"); button("신규 고객 추가"); text("이름 / 거래처명") },
+            /*2*/ screen("전화번호 검색") { edit(value = "01056886672"); text("전체 고객 872명"); button("\"01056886672\" 신규 등록"); text("이름 / 거래처명") },
+            /*3*/ screen("뒤4자리 검색") { edit(value = "0765"); text("전체 고객 872명"); button("\"0765\" 신규 등록"); text("이름 / 거래처명") },
+            /*4*/ screen("새 고객") { text("이름 / 거래처명"); edit(value = "0765"); text("전화번호"); edit(hint = "전화번호 입력"); text("이메일"); edit(hint = "이메일 주소 입력"); button("등록") },
+            /*5*/ screen("그 차 화면(고객 연결됨)") { button("입고완료"); text("06다0765"); text("쉐보레 스파크"); text("차량 정보"); text("고객 정보"); text("전화번호"); text("010-5688-6672") },
+        )
+        val fake = FakeCarhos(screens)
+            .rule(0, "click", "고객 등록", 1)
+            .rule(1, "settext", "*", 2, "01056886672")
+            .rule(2, "settext", "*", 3, "0765")
+            .rule(3, "click", "\"0765\" 신규 등록", 4)
+            .rule(4, "click", "등록", 5)
+        val says = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "06다0765", "01056886672", "", "x.Main", null, true, report = { says.add(it) }, dump = { _, _ -> })
+            .also { it.dev = fake }.execute()
+        val log = "기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n")
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.any { it.contains("← '스파크0765'") })
+        assertTrue(log, fake.log.any { it.contains("← '01056886672'") && it.contains("화면 4") })
+        assertEquals(log, 5, fake.current)
+    }
+
     @Test fun 멈추면_화면_기록을_남김() {
         // '등록하기'를 눌러도 새 정비 화면이 안 열리는 카호스 → 멈춤 + 기록
         val fake = FakeCarhos(newCarScreens())
