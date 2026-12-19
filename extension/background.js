@@ -144,11 +144,32 @@ async function checkLocalUpdate() {
   try {
     const res = await fetch(chrome.runtime.getURL('manifest.json') + '?t=' + Date.now(), { cache: 'no-store' });
     const disk = await res.json();
-    if (disk.version && disk.version !== chrome.runtime.getManifest().version) chrome.runtime.reload();
+    if (disk.version && disk.version !== chrome.runtime.getManifest().version) {
+      // 확장을 다시 불러오면 '화면 스크립트(content/vehicle-specs/carhos-spec)'는
+      // 이미 열려 있던 카호스 탭에는 다시 안 들어감 → 그 탭은 옛 코드가 남아 깨져 보임.
+      // 그래서 다시 불러온 뒤 카호스 탭을 자동으로 새로고침하도록 표시해 둠(사장님이 F5 안 해도 됨).
+      try { await chrome.storage.local.set({ syReloadCarhos: Date.now() }); } catch {}
+      chrome.runtime.reload();
+    }
   } catch {
     /* 파일을 쓰는 도중이면 다음 확인 때 다시 */
   }
 }
+
+// 업데이트로 확장이 다시 불려 온 직후 1회: 열려 있는 카호스 탭을 새로고침해 새 코드가 바로 적용되게.
+async function reloadCarhosTabsAfterUpdate() {
+  try {
+    const { syReloadCarhos } = await chrome.storage.local.get('syReloadCarhos');
+    if (!syReloadCarhos) return;
+    await chrome.storage.local.remove('syReloadCarhos');
+    const tabs = await chrome.tabs.query({ url: ['https://carhos.com/*', 'https://*.carhos.com/*'] });
+    for (const t of tabs) { if (t.id != null) chrome.tabs.reload(t.id).catch(() => {}); }
+  } catch {
+    /* 권한·타이밍 문제면 사장님이 직접 새로고침하면 됨 */
+  }
+}
+reloadCarhosTabsAfterUpdate();
+
 chrome.alarms.create('sy-update', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'sy-update') checkLocalUpdate();
