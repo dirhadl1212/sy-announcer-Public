@@ -103,11 +103,14 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         if (on) AccessKeeper.cancel(this) else overlay?.hide()
     }
 
-    /** 차번호 인식 앱이 넘겨 준 지금 화면 (글자들, 각 글자가 '선택된 칸' 안인지) */
-    fun onScreen(pkg: String, texts: List<String>, sel: BooleanArray) = handler.post {
+    /** 차번호 인식 앱이 넘겨 준 지금 화면 (글자들, 각 글자가 '선택된 칸' 안인지, 카호스 잠금 제원칸 위치·라벨 줄 위치) */
+    fun onScreen(
+        pkg: String, texts: List<String>, sel: BooleanArray,
+        specBox: IntArray? = null, specLabels: List<String>? = null, specLabelBounds: IntArray? = null
+    ) = handler.post {
         connected = true
         AccessKeeper.cancel(this)
-        scan(pkg, texts, sel)
+        scan(pkg, texts, sel, specBox, specLabels, specLabelBounds)
     }
 
     fun chooseManual(p: String) {
@@ -143,16 +146,20 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
 
     private var lastPkg = ""
 
-    private fun scan(pkg: String, texts: List<String>, selFlags: BooleanArray) {
+    private fun scan(
+        pkg: String, texts: List<String>, selFlags: BooleanArray,
+        specBox: IntArray? = null, specLabels: List<String>? = null, specLabelBounds: IntArray? = null
+    ) {
         val ov = overlay ?: return
         if (pkg in IGNORE) return
         lastPkg = pkg
         if (!isCarhos(pkg)) {
             // 카호스가 아닌 화면: 글자를 읽지 않음. '모든 앱 위에 띄우기'면 창만 그대로
+            ov.hideSpec()
             if (prefs.allApps && pkg != packageName) ov.show() else ov.hide()
             return
         }
-        if (pkg == packageName) { ov.hide(); return }
+        if (pkg == packageName) { ov.hide(); ov.hideSpec(); return }
 
         val all = LinkedHashSet<String>()
         val sel = LinkedHashSet<String>()
@@ -160,6 +167,9 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         val text = StringBuilder()
         texts.forEachIndexed { i, t -> take(t, selFlags.getOrElse(i) { false }, all, sel, seq, text) }
         if (seq.isNotEmpty()) { toks = seq; screen = text.toString().replace(Regex("\\s+"), " ") }
+
+        // 카호스 앱 잠긴 제원칸: PC와 똑같이 라벨은 그대로 두고, 각 라벨 줄 높이에 맞춰 값 칸에 값을 겹침
+        applySpec(ov, specBox, specLabels, specLabelBounds)
 
         if (all.isNotEmpty() && prefs.targetPkg != pkg) {
             // 차번호가 처음 보인 앱(카호스)을 기억해 그 앱에서만 창을 띄움
@@ -186,6 +196,32 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
             auto = next
         }
         render()
+    }
+
+    /** 잠긴 제원칸에 공개 제원을 라벨 줄에 맞춰 덮어 보여 줌 (라벨은 카호스 원본 그대로) */
+    private fun applySpec(ov: Overlay, box: IntArray?, labels: List<String>?, bounds: IntArray?) {
+        if (box == null || labels == null || bounds == null || !prefs.showSpecs || labels.isEmpty()) { ov.hideSpec(); return }
+        val spec = try { Specs.from(screen) } catch (_: Exception) { null }
+        if (spec == null || spec.isBlank()) { ov.hideSpec(); return }
+        // Specs 값 → 카호스 라벨 이름
+        val valueFor = mapOf(
+            "엔진" to spec.engine,
+            "엔진오일" to spec.engineOil,
+            "미션" to spec.mission,
+            "미션오일" to spec.missionOil,
+            "구동방식" to (spec.drive)
+        )
+        val values = ArrayList<String>()
+        val tops = ArrayList<Int>()
+        val bots = ArrayList<Int>()
+        for (i in labels.indices) {
+            val v = valueFor[labels[i]] ?: continue
+            val ti = i * 2; val bi = i * 2 + 1
+            if (bi >= bounds.size) break
+            values.add(v); tops.add(bounds[ti]); bots.add(bounds[bi])
+        }
+        if (values.isEmpty()) { ov.hideSpec(); return }
+        ov.showSpec(box, values, tops.toIntArray(), bots.toIntArray())
     }
 
     private fun take(

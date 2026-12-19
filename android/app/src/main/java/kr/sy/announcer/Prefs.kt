@@ -49,6 +49,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("allApps", false)
         set(v) = sp.edit().putBoolean("allApps", v).apply()
 
+    /** 카호스 앱의 잠긴 '차량 제원' 칸 위에 공개 제원 덮어 보여 주기 */
+    var showSpecs: Boolean
+        get() = sp.getBoolean("showSpecs", true)
+        set(v) = sp.edit().putBoolean("showSpecs", v).apply()
+
     /** 차번호가 감지된 앱 (카호스 앱) */
     var targetPkg: String?
         get() = sp.getString("targetPkg", null)
