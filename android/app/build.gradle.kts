@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         // GitHub에서 자동으로 빌드할 때는 번호가 저절로 올라감 (PC에서 직접 빌드하면 1.2.0)
         versionCode = (System.getenv("VERSION_CODE") ?: "10200").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.2.0"
+        versionName = System.getenv("VERSION_NAME") ?: "10200" // 화면 버전 = 업데이트 번호 (2.100 이 2.1 로 보이던 문제)
     }
 
     signingConfigs {
