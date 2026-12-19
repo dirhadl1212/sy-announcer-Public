@@ -263,6 +263,7 @@ class Intake(
         val search = waitNode(3000) { editables(it).firstOrNull() } ?: throw Stop("고객 검색칸을 못 찾음")
         setText(search, phone)
         val pretty = prettyPhone(phone)
+        say("$plate 카호스 고객 찾는 중 ($pretty)…")
         // 기존 고객 줄: 검색칸 아래에 '010-1234-5678' 처럼 하이픈 넣어 보이는 번호.
         // 검색칸 안 글자(01012345678)나 '신규 고객으로 추가' 같은 안내 줄은 고객이 아님
         // (예전에는 이걸 기존 고객으로 알고 눌러서, 이름 칸에 전화번호가 채워진 신규 고객 화면에서 멈췄음)
@@ -299,6 +300,7 @@ class Intake(
             // 그 줄이 없을 때만 위쪽 '신규 고객 추가'
             val add = waitNode(2500) { r -> newCustomerRow(r) } ?: exact(root(), "신규 고객 추가")
                 ?: throw Stop("'신규 등록'·'신규 고객 추가'를 못 찾음")
+            say("$plate 새 고객 등록 화면 여는 중…")
             click(add)
             waitNode(6000) { r -> if (isCustomerForm(r)) r else null } ?: throw Stop("신규 고객 화면이 안 열림")
             fillNewCustomer(snippet)
@@ -322,18 +324,24 @@ class Intake(
     }
 
     /** 신규 고객(고객 등록) 입력 화면인지: '거래처명' 칸 이름과 입력칸 두 개 이상 */
+    // (고객 목록은 입력칸이 검색칸 하나뿐. 카호스가 앞 화면 글을 남겨 둘 수 있어 '신규 고객 추가' 글이 보여도 입력칸으로 판단)
     private fun isCustomerForm(r: AccessibilityNodeInfo) =
-        editables(r).size >= 2 && hasText(r, "거래처명") && !hasText(r, "신규 고객 추가")
+        editables(r).size >= 2 && hasText(r, "거래처명") && fieldUnder(r, "전화번호") != null &&
+            (!hasText(r, "신규 고객 추가") || editables(r).size >= 3)
 
     /** 신규 고객 화면 채우고 등록: 이름 = 차종+뒤4자리, 전화번호 */
     private fun fillNewCustomer(snippet: String) {
         val pretty = prettyPhone(phone)
         val name = CarName.contactName(snippet, plate) ?: plate
-        // 카호스가 검색한 전화번호를 이름 칸에 미리 채워 두므로 이름은 반드시 덮어씀
+        say("$plate 새 고객 '$name' ($pretty) 입력 중…")
+        // 카호스가 검색어(전화번호·뒤4자리 '0765')를 이름 칸에 조금 늦게 채워 넣으므로, 그게 끝난 뒤에 덮어씀
+        sleep(700)
         setField("이름", name, digits = false)
         setField("전화번호", phone, digits = true)
-        // 마지막으로 이름 칸이 그대로인지 다시 확인 (전화번호가 이름 칸에 들어가는 일 방지)
+        // 마지막으로 두 칸이 그대로인지 다시 확인 (카호스가 뒤늦게 이름 칸을 바꾸는 경우·전화번호가 이름 칸에 들어가는 일 방지)
+        sleep(300)
         if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) setField("이름", name, digits = false)
+        if (valueOf(root()?.let { fieldUnder(it, "전화번호") }).filter(Char::isDigit) != phone) setField("전화번호", phone, digits = true)
         if (valueOf(root()?.let { fieldUnder(it, "이름") }) != name) throw Stop("이름 칸이 '$name' 로 안 바뀜 (${fieldsSummary()})")
         // 새 고객 화면은 '등록', 기존 고객 수정 화면은 '저장' 버튼
         val btn = if (exact(root(), "등록") != null) "등록" else "저장"
