@@ -137,6 +137,70 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     private var shownPlate: String? = "\u0000"
     private var currentPlate: String? = null
 
+    // ── 카호스 앱의 잠긴 '차량 제원' 칸 위에 겹쳐 띄우는 패널 (원래 화면은 안 건드리고 값만 덮음) ──
+    // 터치는 통과시켜 카호스 조작을 막지 않음(FLAG_NOT_TOUCHABLE).
+    private val specParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    // 값 칸(가리개 박스) 전체를 불투명 흰색으로 덮어 잠금 안내를 가리고, 그 위에 값을 라벨 줄 높이에 맞춰 놓음.
+    private val specRoot = android.widget.FrameLayout(svc).apply { setBackgroundColor(Color.WHITE) }
+    private var specAttached = false
+    private var specShownKey: String? = null
+
+    /**
+     * 카호스 앱 제원칸 덮기 (PC와 동일 원칙: 라벨은 카호스 원본, 값만 값칸에).
+     * box=[left,top,right,bottom] 값칸 가리개 영역. values[i] 는 라벨 줄 top=tops[i], bottom=bottoms[i] 에 맞춰 놓음.
+     */
+    fun showSpec(box: IntArray, values: List<String>, tops: IntArray, bottoms: IntArray) {
+        if (values.isEmpty() || box.size < 4) { hideSpec(); return }
+        if (!android.provider.Settings.canDrawOverlays(svc)) return
+        val w = (box[2] - box[0]).coerceAtLeast(dp(80f))
+        val h = (box[3] - box[1]).coerceAtLeast(dp(40f))
+        val key = "${box.joinToString(",")}|" + values.indices.joinToString("|") { "${values[it]}@${tops.getOrElse(it){0}}" }
+        if (specAttached && key == specShownKey && specRoot.visibility == View.VISIBLE) return
+        specShownKey = key
+
+        specRoot.removeAllViews()
+        val pad = dp(10f)
+        for (i in values.indices) {
+            val top = (tops.getOrElse(i) { box[1] } - box[1]).coerceAtLeast(0)
+            val rowH = (bottoms.getOrElse(i) { tops.getOrElse(i) { 0 } + dp(18f) } - tops.getOrElse(i) { 0 }).coerceAtLeast(dp(16f))
+            val tv = TextView(svc).apply {
+                text = values[i]; textSize = 13.5f; setTextColor(Color.parseColor("#1D6FB8")); setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER_VERTICAL; maxLines = 2
+            }
+            specRoot.addView(tv, android.widget.FrameLayout.LayoutParams(w - pad - dp(6f), rowH).apply {
+                leftMargin = pad; topMargin = top
+            })
+        }
+        // 출처 꼬리표 (박스 아래쪽)
+        specRoot.addView(TextView(svc).apply {
+            text = "※ 성열카 매니저 · 공개 제원"; textSize = 10f; setTextColor(Color.parseColor("#9AA3AD"))
+        }, android.widget.FrameLayout.LayoutParams(w - pad, dp(16f)).apply {
+            leftMargin = pad; topMargin = (h - dp(18f)).coerceAtLeast(dp(2f))
+        })
+
+        specParams.x = box[0]
+        specParams.y = box[1]
+        specParams.width = w
+        specParams.height = h
+        try {
+            if (!specAttached) { wm.addView(specRoot, specParams); specAttached = true }
+            else wm.updateViewLayout(specRoot, specParams)
+            specRoot.visibility = View.VISIBLE
+        } catch (_: Exception) {}
+    }
+
+    fun hideSpec() {
+        specShownKey = null
+        if (specAttached && specRoot.visibility != View.GONE) specRoot.visibility = View.GONE
+    }
+
     private val statusListener: (String, Boolean) -> Unit = { msg, speaking ->
         logView.text = msg
         doneBtn.alpha = if (speaking) 0.45f else 1f
@@ -233,6 +297,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         Status.remove(statusListener)
         if (attached) try { wm.removeView(root) } catch (_: Exception) {}
         attached = false
+        if (specAttached) try { wm.removeView(specRoot) } catch (_: Exception) {}
+        specAttached = false
     }
 
     fun update(plate: String?, src: String, candidates: List<String>, manual: Boolean, phone: String?) {

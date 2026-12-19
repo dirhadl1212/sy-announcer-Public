@@ -14,8 +14,8 @@ android {
         applicationId = "kr.sy.announcer.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.0"
+        versionCode = 18
+        versionName = "2.1"
     }
 
     signingConfigs {
