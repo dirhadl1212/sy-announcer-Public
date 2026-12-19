@@ -27,7 +27,7 @@ object Intakes {
             return "'성열카 차번호 인식' 앱 업데이트가 필요합니다 (알림을 눌러 설치)."
         }
         if (!AccessKeeper.isOn(app)) return "'성열카 차번호 인식' 접근성이 꺼져 있습니다. 성열카 매니저 첫 화면에서 켜 주세요."
-        val pkg = PlateService.get(app).carhosPkg ?: return "이 휴대폰에서 카호스 앱을 찾지 못했습니다."
+        val pkg = PlateService.get(app).carhosPkg ?: return "이 기기에서 카호스 앱을 찾지 못했습니다. (태블릿에서 입고하려면 태블릿에도 카호스 앱 설치·로그인)"
         // 카호스를 바로 앞으로 꺼냄 (지금 화면을 보고 있으니 이 앱이 여는 게 가장 빠름)
         val launch = app.packageManager.getLaunchIntentForPackage(pkg)
         try { launch?.let { ctx.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) } } catch (_: Exception) {}
