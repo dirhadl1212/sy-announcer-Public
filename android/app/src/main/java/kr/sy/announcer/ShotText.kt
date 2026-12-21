@@ -104,6 +104,34 @@ object ShotText {
         return null
     }
 
+    /** 노란 판에서 잘못 읽히는 한글 → 영업용 한글 (ㅐ·ㅏ 를 ㅓ 로 읽음: '배'→'버') */
+    private val BUSINESS_FIX = mapOf('버' to '배', '서' to '사', '어' to '아', '저' to '자')
+
+    /**
+     * 노란(영업용·택배) 번호판: 판 전체를 여러 여백으로 잘라 전용 인식기로 읽은 결과들로 번호를 정함.
+     *  - 확신 0.8 이상이고 뒤 4자리가 OCR 글자에도 있는 결과가 2번 이상 똑같으면 그것 (지역명 '대구' 포함)
+     *  - OCR이 번호판을 다 읽었으면 숫자가 같아야 함 (지역명·한글만 고침)
+     *  - 그런 결과가 없으면 OCR 번호판의 한글만 영업용 한글로 고침 (80버 → 80배)
+     * 바꿀 게 없으면 null
+     */
+    fun yellowPick(ocrPlate: String?, ocrText: String, results: List<Pair<String, Float>>): String? {
+        val good = results.filter { it.second >= 0.8f }.mapNotNull { acceptModel(it.first, ocrText) }
+        val digitsOf = { p: String -> p.filter(Char::isDigit) }
+        val cand = good.groupingBy { it }.eachCount().filter { it.value >= 2 }.maxByOrNull { it.value }?.key
+            ?.takeIf { it.dropLast(4).last() in BUSINESS_HANGUL }
+            ?.takeIf { ocrPlate == null || digitsOf(it) == digitsOf(ocrPlate) }
+        if (cand != null) {
+            // OCR이 지역명을 읽었는데 인식기는 못 읽었으면 OCR 지역명 유지
+            val region = if (!Plates.hasRegion(cand) && ocrPlate != null) Regex("^(${Plates.REGION})").find(ocrPlate)?.value.orEmpty() else ""
+            return (region + cand).takeIf { it != ocrPlate }
+        }
+        if (ocrPlate == null) return null
+        val i = ocrPlate.length - 5
+        val h = ocrPlate[i]
+        val fixed = BUSINESS_FIX[h] ?: return null
+        return ocrPlate.substring(0, i) + fixed + ocrPlate.substring(i + 1)
+    }
+
     /**
      * 한글이 빠지거나 번호판에 없는 글자로 읽힌 번호판: 한 줄이 '14 2951', '14리2951', '142 2951 -' 처럼 (2~3자리)(띄어쓰기·기호)(4자리) 뿐일 때.
      * 계기판·부품 번호와 헷갈리지 않게 그 줄에 다른 숫자·글자가 거의 없어야 함
