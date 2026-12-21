@@ -403,13 +403,16 @@ class CaptureActivity : ComponentActivity() {
         }
 
         // 주행거리: 그 줄만 크게 키워 한 번 더 읽음 (1↔4 같은 오인식 확인)
-        val line = if (first.km != null && first.kmSure) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
+        //  (노란색=확인 필요 값도: 계기판 글꼴 6을 5로 읽는 등 — 2026-12-21 69362 를 59352 로)
+        val line = if (first.km != null) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
         val box = line?.boundingBox
         val crop = box?.let { cropUp(file, it, padX = it.width() / 4 + 20, padTop = it.height() / 2 + 20, padBottom = it.height() / 2 + 20, maxScale = 4f) }
         if (crop == null) { done(text, null); return }
         reader.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { t2 ->
+                // 잘라 읽은 칸에 'ODO'·'km' 가 안 들어갈 수 있어, 그때는 같은 자릿수 숫자 덩어리
                 val km2 = ShotText.odometer(t2.text)
+                    ?: Regex("(?<![0-9.])\\d{4,7}(?![0-9.])").findAll(t2.text).map { it.value }.firstOrNull { it.length == first.km!!.length }
                 done(text, km2?.takeIf { it != first.km && it.length == first.km!!.length })
             }
             .addOnFailureListener { done(text, null) }

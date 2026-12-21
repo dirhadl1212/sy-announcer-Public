@@ -365,4 +365,35 @@ class ShotTextTest {
         // 한 번만이면 안 붙임
         assertEquals("80배5855", ShotText.merge(photo, listOf(r("대구 80\n배 5855"), r("80배5855"))).plate)
     }
+
+    // ── 실제 사례 (2026-12-21, 64무5128): 계기판 ODO 69362 km. 사진 글자 '180 - 200 TRIPA P4397 59352m ODO ECO'
+    //  (km→m, 6→5 오인식), 비추는 동안 속도계 눈금 '120 140' 을 붙여 120140 이 들어감 ──
+    @Test fun 속도계_눈금은_주행거리가_아님() {
+        for (t in listOf("120 140", "140\n120 140\nkm/h", "100 120 km/h", "120 140 km/h\n160\n180", "ODO\n120 140", "160 180\n200\nTRIP", "20 40 60 80 100 120 km/h")) {
+            assertNull(t, ShotText.read(t, carKnown = true, kmFilled = false).km)
+        }
+        // 화면들이 눈금을 두 번 읽어도 주행거리로 안 채움
+        val m = ShotText.merge(r("180 - 200 TRIPA P4397 ODO ECO"), listOf(r("120 140\nkm/h"), r("120 140 km/h"), r("140\n120 140")))
+        assertNull(m.km)
+        // 진짜 세 자리씩 띄어 읽힌 주행거리는 그대로
+        assertEquals("87472", ShotText.read("87 472 km", true, false).km)
+        assertEquals("156564", ShotText.read("156 564 km", true, false).km)
+    }
+
+    @Test fun ODO_옆_숫자() {
+        // 실제 사진 글자 그대로: 숫자는 ODO 옆이고 km 가 m 로 읽힘 → 넣되 노란색(확인)
+        val s = ShotText.read("180 - 200 TRIPA P4397 59352m ODO ECO", carKnown = true, kmFilled = false)
+        assertEquals("59352", s.km); assertTrue(!s.kmSure); assertTrue(!s.plateLike)
+        for ((t, want) in mapOf(
+            "180\n200\nTRIPA\nP4397\n69362m\nODO\nECO" to "69362",
+            "TRIP A P 439.7\nODO 69362m" to "69362",
+            "ODO 69362" to "69362",
+            "69362 ODO" to "69362",
+            "180 200\nODO 69362km" to "69362",
+        )) assertEquals(t, want, ShotText.read(t, true, false).km)
+        // 구간거리(P4397, 점 빠짐)는 아님
+        assertNull(ShotText.read("TRIPA P4397\nODO", true, false).km)
+        // 'm' 은 계기판 글자가 있을 때만 단위로 봄 (부품 사진 '5000m' 등)
+        assertNull(ShotText.read("CABLE 5000m", true, false).km)
+    }
 }

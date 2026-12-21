@@ -215,6 +215,10 @@ object ShotText {
             Regex("(?<![0-9])(\\d{1,3}(?:[ ,]\\d{3})+(?![0-9])|\\d+(?:\\.\\d+)?)").findAll(fixed).forEach { m ->
                 val after = fixed.substring(m.range.last + 1)
                 if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
+                // km/h(속도계), km/L(연비)는 주행거리 단위가 아님
+                if (after.trimStart().drop(2).trimStart().startsWith("/")) return@forEach
+                // 속도계 눈금이 붙어 읽힌 것 ('100 120 km/h' → 100120) 은 뺌
+                if (scaleJoin(m.value)) return@forEach
                 val raw = m.value.replace(" ", "")
                 if (Regex("\\.\\d{1,2}$").containsMatchIn(raw)) return@forEach
                 // 바로 앞 글(같은 줄 앞 14자, 또는 윗줄)이 '주행가능거리'면 남은 거리라 뺌
@@ -225,8 +229,37 @@ object ShotText {
         }
         // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시
         cands.filter { it >= 1000 }.maxOrNull()?.let { return it.toString() to true }
+        // 'ODO' 바로 옆 숫자 (km 를 m 로 읽거나 km 를 못 읽음, 2026-12-21 '59352m ODO') → 확인 필요(노란색)
+        odoLabel(text)?.let { return it to false }
         // km 앞 숫자가 없음: 'km' 표시가 없는 계기판(SM5 임프레션 등, 2026-12-19)이면 따로 떨어진 큰 숫자를 확인 필요로 넣음
         return bareOdo(text, cue = text0)?.let { it to false }
+    }
+
+    /** 띄어 읽힌 숫자가 속도계 눈금들이 붙은 것인지 ('120 140' → 120140 이 되면 안 됨): 모든 덩어리가 10의 배수이고 300 이하 */
+    private fun scaleJoin(v: String): Boolean {
+        val parts = v.split(' ', ',').filter { it.isNotEmpty() }
+        return parts.size >= 2 && parts.all { p -> p.toIntOrNull()?.let { it in 0..300 && it % 10 == 0 } == true }
+    }
+
+    /** 'ODO' 글자 바로 앞·뒤의 4~7자리 숫자 (뒤에 붙은 m·km 허용). 소수점·영어에 붙은 숫자(P4397)는 아님 */
+    private fun odoLabel(text: String): String? {
+        val n = "(?<![0-9A-Za-z.,])(\\d{4,7})(?![0-9.,])"
+        val re = Regex("(?i)ODO\\s*:?\\s*$n|$n\\s*(?:k?m)?\\s+ODO\\b")
+        val skip = Regex("(?i)가능|잔여|남은|DTE|RANGE|TRIP|구간")
+        return re.findAll(text).mapNotNull { m ->
+            val g = m.groups[1] ?: m.groups[2] ?: return@mapNotNull null
+            // 그 숫자가 있는 줄(과 숫자만 있는 줄이면 윗줄)이 주행가능거리·구간거리면 뺌
+            val start = text.lastIndexOf('\n', g.range.first - 1) + 1
+            val end = text.indexOf('\n', g.range.last).let { if (it < 0) text.length else it }
+            val line = text.substring(start, end)
+            val prev = if (start > 0) text.substring(text.lastIndexOf('\n', start - 2) + 1, start - 1) else ""
+            // 숫자 바로 앞(사이에 다른 숫자 없이)에 '주행가능거리'·'TRIP' 이 있으면 그 값 ('TRIPA P4397 59352m' 의 59352 는 아님)
+            val before = line.substring(0, g.range.first - start)
+            val label = skip.findAll(before).lastOrNull()
+            if ((label != null && before.substring(label.range.last + 1).none(Char::isDigit)) ||
+                (before.isBlank() && skip.containsMatchIn(prev))) null
+            else g.value.toLongOrNull()
+        }.filter { it in 1000..2_000_000 }.maxOrNull()?.toString()
     }
 
     /** 속도계 눈금 숫자 (20, 40 … 260) */
@@ -255,7 +288,7 @@ object ShotText {
             // 숫자만 있는 줄인데 윗줄이 '주행가능거리'·'TRIP' 이면 그 값이라 뺌
             val prev = lines.getOrNull(i - 1) ?: ""
             if (line.none { it.isLetter() } && (range.containsMatchIn(prev) || Regex("(?i)^\\s*TRIP\\s*[AB]?\\s*$").matches(prev))) continue
-            num.findAll(line).forEach { m -> m.value.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1000..2_000_000 }?.let(cands::add) }
+            num.findAll(line).filterNot { scaleJoin(it.value) }.forEach { m -> m.value.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1000..2_000_000 }?.let(cands::add) }
         }
         return cands.maxOrNull()?.toString()
     }
