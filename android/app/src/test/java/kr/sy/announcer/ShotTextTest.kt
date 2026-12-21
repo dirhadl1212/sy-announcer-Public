@@ -319,4 +319,50 @@ class ShotTextTest {
         val m = ShotText.merge(r("ODO"), listOf(r("ODO\n123456"), r("ODO 123456")))
         assertEquals("123456", m.km); assertTrue(!m.kmSure)
     }
+
+    // ── 택배·영업용(노란) 번호판: 위에 작은 지역명 (2026-12-21 '대구 80배 5855' 를 '80배 5855' 로 읽음) ──
+    @Test fun 지역명_번호판() {
+        for (t in listOf(
+            "대구 80\n배 5855", "대구80배5855", "대구 80배 5855",
+            // 지역명이 따로 떨어져 읽히거나 줄 순서가 바뀜
+            "대구\n\n80배 5855", "80배 5855\n대구", "배 5855\n대구 80", "80배5855\n대구 80", "대 구\n80 배 5855", "· 대구 ·\n80배 5855",
+        )) {
+            val s = ShotText.read(t, carKnown = false, kmFilled = false)
+            assertEquals(t, "대구80배5855", s.plate)
+            assertNull(t, s.km)
+        }
+        assertEquals("대구 80배 5855", Plates.pretty("대구80배5855"))
+    }
+
+    @Test fun 지역명_엉뚱하게_붙이지_않음() {
+        // 자가용(지역명 없는 번호판) 옆에 '서울' 글자만 있으면 안 붙임
+        assertEquals("12가3456", ShotText.read("12가 3456\n서울", false, false).plate)
+        // 간판·스티커 글
+        assertEquals("80배5855", ShotText.read("80배 5855\n대구광역시 택배", false, false).plate)
+        // 앞 숫자가 다른 지역명 줄
+        assertEquals("80배5855", ShotText.read("80배 5855\n대구 81", false, false).plate)
+        // 지역명 없는 숫자 줄은 위 줄로 안 씀 (반쪽 번호판 → 다시 찍기)
+        val s = ShotText.read("배 5855\n23", false, false)
+        assertNull(s.plate); assertTrue(s.partialPlate)
+    }
+
+    @Test fun 전용인식기가_지역명을_더_읽음() {
+        assertEquals("대구80배5855", ShotText.modelFix("80배5855", "대구80배5855", 0.7f))
+        assertNull(ShotText.modelFix("80배5855", "대구80배5855", 0.5f))
+        assertNull(ShotText.modelFix("80배5855", "80배5855", 0.95f))
+        // 한글이 다르면 아주 확신할 때만, 지역명은 OCR 것 유지
+        assertNull(ShotText.modelFix("80바5855", "80배5855", 0.8f))
+        assertEquals("80배5855", ShotText.modelFix("80바5855", "80배5855", 0.95f))
+        assertEquals("대구80배5855", ShotText.modelFix("대구80바5855", "80배5855", 0.95f))
+        // 뒤 4자리가 다르면 안 바꿈
+        assertNull(ShotText.modelFix("80배5855", "대구80배5856", 0.99f))
+    }
+
+    @Test fun 합치기_화면들이_지역명까지_읽었으면_붙임() {
+        val photo = r("80배 5855")
+        val m = ShotText.merge(photo, listOf(r("대구 80\n배 5855"), r("대구80배5855"), r("80배5855")))
+        assertEquals("대구80배5855", m.plate)
+        // 한 번만이면 안 붙임
+        assertEquals("80배5855", ShotText.merge(photo, listOf(r("대구 80\n배 5855"), r("80배5855"))).plate)
+    }
 }

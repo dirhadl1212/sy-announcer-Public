@@ -39,10 +39,10 @@ object ShotText {
     fun read(text: String, carKnown: Boolean, kmFilled: Boolean): Shot {
         val phone = findPhone(text)
         // 번호판 글자로 쓰이는 한글만 (전화번호·글자 섞인 것을 차번호로 잘못 읽지 않게)
-        val plate = Plates.find(text).map(Plates::normalize).firstOrNull { p ->
-            Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
-                (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
-        }
+        fun ok(p: String) = Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
+            (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
+        val plate = (Plates.find(text).map(Plates::normalize).firstOrNull(::ok) ?: twoRows(text)?.takeIf(::ok))
+            ?.let { withRegion(it, text) }
         val partial = plate == null && PARTIAL.containsMatchIn(text)
         // 번호판(일부라도)·전화번호가 보이면 주행거리는 절대 안 읽음
         // 아직 차를 모르면 km 글자가 안 읽혀도 계기판 글자(연비·TRIP·℃ …)가 있을 때만 큰 숫자를 주행거리로 봄
@@ -52,6 +52,56 @@ object ShotText {
         val glued = if (plate == null && phone == null && !partial && digitsOnly == null && km == null) gluedPlate(text) else null
         return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text),
             partialPlate = partial, plateDigits = digitsOnly, glued = glued)
+    }
+
+    /** 영업용(노란) 번호판 한글: 바·사·아·자, 택배 '배' — 위에 지역명이 작게 있음 (예: 대구 80 / 배 5855) */
+    private const val BUSINESS_HANGUL = "바사아자배"
+
+    /**
+     * 번호판 줄에 지역명이 안 붙어 읽혔으면 (작은 글씨라 따로 읽히거나 줄 순서가 바뀜) 다른 줄에서 찾아 붙임.
+     *  - 한 줄이 지역명+앞 숫자 ('대구 80', '대구80배') 이면 어느 번호판이든
+     *  - 한 줄이 지역명뿐이면 ('대구') 영업용 번호판일 때만 (자가용 새 번호판에는 지역명이 없음)
+     * '대구광역시' 처럼 다른 글이 붙은 줄은 안 봄 (간판·스티커)
+     */
+    fun withRegion(plate: String, text: String): String {
+        if (Plates.hasRegion(plate)) return plate
+        val front = plate.dropLast(5); val hangul = plate.dropLast(4).last()
+        val re = Regex("^[^0-9A-Za-z가-힣]{0,2}(${Plates.REGION})(\\d{2,3})?([가-힣])?[^0-9A-Za-z가-힣]{0,2}$")
+        for (line in text.lines()) {
+            val m = re.find(line.replace(Regex("\\s+"), "")) ?: continue
+            val (region, digits, h) = m.destructured
+            val fits = when {
+                digits.isNotEmpty() -> digits == front && (h.isEmpty() || h[0] == hangul)
+                else -> h.isEmpty() && hangul in BUSINESS_HANGUL
+            }
+            if (fits) return region + plate
+        }
+        return plate
+    }
+
+    /** 두 줄 번호판이 아래 줄 먼저 읽힘: '배 5855' 줄과 '대구 80' 줄을 합침 (지역명 없는 숫자 줄은 온도 등일 수 있어 안 씀) */
+    fun twoRows(text: String): String? {
+        val lines = text.lines().map { it.replace(Regex("\\s+"), "") }
+        val bottom = lines.firstNotNullOfOrNull { Regex("^([$PLATE_HANGUL])(\\d{4})$").find(it) } ?: return null
+        val top = lines.firstNotNullOfOrNull { Regex("^(${Plates.REGION})(\\d{2,3})$").find(it)?.takeIf { m -> okFront(m.groupValues[2]) } } ?: return null
+        return top.groupValues[1] + top.groupValues[2] + bottom.groupValues[1] + bottom.groupValues[2]
+    }
+
+    /**
+     * 글자 읽기(OCR)가 번호판을 다 읽었을 때 전용 인식기 결과로 바꿀지.
+     *  - 같은 번호에 지역명만 더 읽었으면 (택배·영업용 '대구 80배5855') 보통 확신(0.6)으로도 받음
+     *  - 한글이 다르면 아주 확신할 때(0.9)만, 뒤 4자리가 같아야 함
+     */
+    fun modelFix(ocrPlate: String, model: String?, conf: Float): String? {
+        if (model == null || model == ocrPlate) return null
+        if (Plates.hasRegion(model) && !Plates.hasRegion(ocrPlate) && model.endsWith(ocrPlate) && conf >= 0.6f) return model
+        if (conf >= 0.9f && model.takeLast(4) == ocrPlate.takeLast(4)) {
+            // 지역명은 OCR이 읽은 것을 남김
+            val region = Regex("^(${Plates.REGION})").find(ocrPlate)?.value.orEmpty()
+            val m = if (Plates.hasRegion(model)) model else region + model
+            return m.takeIf { it != ocrPlate }
+        }
+        return null
     }
 
     /**
@@ -220,7 +270,11 @@ object ShotText {
         fun <T> vote(xs: List<T?>): T? = xs.filterNotNull().groupingBy { it }.eachCount()
             .maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
         return when (k) {
-            Kind.PLATE -> if (photo.plate != null) photo else vote(same.map { it.plate })?.let { p ->
+            // 사진이 지역명 없이 읽었는데 화면들이 같은 번호에 지역명까지 읽었으면 붙임 (대구 80배5855)
+            Kind.PLATE -> if (photo.plate != null) vote(same.map { it.plate })?.takeIf { p ->
+                Plates.hasRegion(p) && !Plates.hasRegion(photo.plate) && p.endsWith(photo.plate) }?.let { p ->
+                Shot(plate = p, phone = photo.phone, km = null, dashboard = false, partialPlate = false) } ?: photo
+            else vote(same.map { it.plate })?.let { p ->
                 Shot(plate = p, phone = null, km = null, dashboard = false, partialPlate = false) } ?: photo
             Kind.PHONE -> if (photo.phone != null) photo else vote(same.map { it.phone })?.let { ph ->
                 Shot(plate = null, phone = ph, km = null, dashboard = false, partialPlate = false) } ?: photo

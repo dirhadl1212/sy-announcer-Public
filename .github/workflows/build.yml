@@ -15,7 +15,8 @@ jobs:
       - name: 버전 번호
         run: |
           echo "VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
-          echo "VERSION_NAME=2.${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
+          # 2.99 다음이 2.100 이라 화면에서 2.1 로 줄어든 것처럼 보였음 → 업데이트 번호(20100 처럼 계속 커지는 수) 그대로 씀
+          echo "VERSION_NAME=$((20000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
           echo "EXT_VERSION=2.${GITHUB_RUN_NUMBER}.0" >> $GITHUB_ENV
       # 태블릿·휴대폰 앱(android/)이 안 바뀌었으면 지난 APK를 그대로 씀 → 기기에 쓸데없는 업데이트가 안 감
       # 도우미(android/caller)만 바뀌었으면 도우미만 새로 만들고 안내방송 앱은 지난 것을 그대로 씀

@@ -388,8 +388,9 @@ class CaptureActivity : ComponentActivity() {
                 }.maxByOrNull { it.second }?.takeIf { it.second >= 0.6f }
                 val out = when {
                     // OCR이 번호판을 다 읽었으면: 숫자가 같고 전용 인식기가 아주 확신할 때만 한글을 바로잡음
-                    plateNow != null -> if (best != null && best.first != plateNow && best.second >= 0.9f && best.first.takeLast(4) == plateNow.takeLast(4))
-                        text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "") .let { "${best.first}\n$it" } else text
+                    // (지역명만 더 읽었으면 보통 확신으로도 — 택배차 '대구 80배5855')
+                    plateNow != null -> ShotText.modelFix(plateNow, best?.first, best?.second ?: 0f)?.let { fixed ->
+                        text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "").let { "$fixed\n$it" } } ?: text
                     best != null -> "${best.first}\n$text"
                     else -> text
                 }
