@@ -223,8 +223,41 @@ object ShotText {
                 raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
             }
         }
-        // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시. km 앞 숫자가 없으면 아무것도 안 넣음
-        return cands.filter { it >= 1000 }.maxOrNull()?.let { it.toString() to true }
+        // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시
+        cands.filter { it >= 1000 }.maxOrNull()?.let { return it.toString() to true }
+        // km 앞 숫자가 없음: 'km' 표시가 없는 계기판(SM5 임프레션 등, 2026-12-19)이면 따로 떨어진 큰 숫자를 확인 필요로 넣음
+        return bareOdo(text, cue = text0)?.let { it to false }
+    }
+
+    /** 속도계 눈금 숫자 (20, 40 … 260) */
+    private val SPEED_SCALE = (20..260 step 20).map(Int::toString).toSet()
+
+    /** 계기판이 분명한 글자: km·ODO·TRIP·rpm·연비·온도(℃) 또는 속도계 눈금 3개 이상 */
+    private fun dashCue(text: String): Boolean {
+        if (DASH.containsMatchIn(text) || Regex("연비|℃|°\\s*[cC]|구간|적산").containsMatchIn(text)) return true
+        return Regex("(?<![0-9.])\\d{2,3}(?![0-9.])").findAll(text).map { it.value }.filter { it in SPEED_SCALE }.toSet().size >= 3
+    }
+
+    /**
+     * 'km' 표시 없는 총 주행거리: 계기판 글자가 함께 보일 때만, 따로 떨어진 4~7자리 숫자(또는 세 자리씩 띄어진 숫자) 중 가장 큰 것.
+     * 소수점·시계(12:30)·영어 글자에 붙은 숫자(x1000)·구간거리(TRIP)·주행가능거리 줄의 숫자는 뺌.
+     * 영어 글자를 숫자로 바꾸지 않음 (상자 글씨를 숫자로 만들지 않게)
+     */
+    private fun bareOdo(text: String, cue: String): String? {
+        if (!dashCue(cue)) return null  // 온도(℃)는 지우기 전 글자로 봄
+        val range = Regex("가능|잔여|남은|DTE|RANGE|Range|range")
+        val trip = Regex("(?i)TRIP|구간")
+        val num = Regex("(?<![0-9A-Za-z.:,/])(\\d{1,3}(?: \\d{3})+|\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![0-9A-Za-z.:,/])")
+        val lines = text.lines()
+        val cands = ArrayList<Long>()
+        for ((i, line) in lines.withIndex()) {
+            if (range.containsMatchIn(line) || trip.containsMatchIn(line)) continue
+            // 숫자만 있는 줄인데 윗줄이 '주행가능거리'·'TRIP' 이면 그 값이라 뺌
+            val prev = lines.getOrNull(i - 1) ?: ""
+            if (line.none { it.isLetter() } && (range.containsMatchIn(prev) || Regex("(?i)^\\s*TRIP\\s*[AB]?\\s*$").matches(prev))) continue
+            num.findAll(line).forEach { m -> m.value.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1000..2_000_000 }?.let(cands::add) }
+        }
+        return cands.maxOrNull()?.toString()
     }
 
 
@@ -274,7 +307,8 @@ object ShotText {
             Kind.PHONE -> if (photo.phone != null) photo else vote(same.map { it.phone })?.let { ph ->
                 Shot(plate = null, phone = ph, km = null, dashboard = false, partialPlate = false) } ?: photo
             Kind.DASH -> if (photo.km != null) photo else vote(same.map { it.km })?.let { km ->
-                Shot(plate = null, phone = null, km = km, dashboard = false, partialPlate = false) } ?: photo
+                // km 표시 없이 읽은 값이면 확인 표시(노란색) 그대로
+                Shot(plate = null, phone = null, km = km, kmSure = same.any { it.km == km && it.kmSure }, dashboard = false, partialPlate = false) } ?: photo
             Kind.NONE -> photo
         }
     }
