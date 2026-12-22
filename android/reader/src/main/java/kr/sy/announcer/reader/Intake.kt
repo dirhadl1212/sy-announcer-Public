@@ -19,7 +19,7 @@ class Intake(
     private val svc: AccessibilityService,
     private val pkg: String,
     private var plate: String,   // 예: 39도9324 (비었으면 전화번호로 카호스에서 찾음)
-    private val phone: String,   // 숫자만, 없으면 ""
+    private var phone: String,   // 숫자만, 없으면 "" (그러면 휴대폰 연락처에서 차 이름+뒤4자리로 찾아 봄)
     private val km: String,      // 숫자만, 없으면 ""
     private val launcher: String?, // 카호스 첫 화면 이름 (성열카 매니저가 알려 줌)
     private val fallback: String?, // 못 찾으면 쓸 차번호 (플로팅 창의 차)
@@ -27,6 +27,8 @@ class Intake(
     private val report: (String) -> Unit,
     /** 멈추거나(항상) 끝나면(기록 모드일 때) 이번 입고 기록(JSON)을 넘김 */
     private val dump: (result: String, json: String) -> Unit = { _, _ -> },
+    /** 전화번호를 안 찍었을 때: (차번호, 카호스 차 화면 글) → 휴대폰 연락처에서 확실히 맞는 번호 (없으면 "") */
+    private val contacts: (plate: String, snippet: String) -> String = { _, _ -> "" },
 ) {
     companion object {
         @Volatile var running = false
@@ -37,7 +39,8 @@ class Intake(
     /** 화면 읽기·누르기를 하는 곳 (테스트에서는 가짜 화면으로 바꿈) */
     internal var dev: Device = SvcDevice(svc)
 
-    private val trace = Trace(JSONObject().put("plate", plate).put("phone", phone).put("km", km)
+    private val input = JSONObject()
+    private val trace = Trace(input.put("plate", plate).put("phone", phone).put("km", km)
         .put("launcher", launcher ?: JSONObject.NULL).put("fallback", fallback ?: JSONObject.NULL).put("update", update).put("pkg", pkg))
 
     private fun say(msg: String) { trace.say(msg); report(msg) }
@@ -115,7 +118,8 @@ class Intake(
         val snippet = texts(root() ?: detail).joinToString(" ")
 
         // 고객
-        if (phone.isEmpty()) say("$plate 전화번호를 안 찍어서 고객 등록은 건너뜀")
+        if (phone.isEmpty()) phone = fromContacts(snippet)
+        if (phone.isEmpty()) say("$plate 전화번호를 안 찍었고 연락처에도 없어 고객 등록은 건너뜀")
         if (phone.isNotEmpty()) {
             scrollToText("고객 정보")   // 화면 아래쪽에 있어서 안 보이면 내려서 확인
             if (hasText(root(), "미등록")) customer(snippet, returning)
@@ -139,6 +143,19 @@ class Intake(
         waitNode(1500) { r -> exact(r, "확인") ?: exact(r, "입고완료하기") }?.let { click(it) }
     }
 
+    /**
+     * 전화번호를 안 찍었으면 휴대폰 연락처에서 찾음: 이름이 '차 이름+뒤4자리'(예: GV80 6677) 또는 차번호 전체인 연락처만.
+     * (뒤 4자리만 맞는 연락처는 다른 고객일 수 있어 카호스에 넣지 않음)
+     */
+    private fun fromContacts(snippet: String): String {
+        say("$plate 전화번호를 안 찍어서 휴대폰 연락처에서 찾는 중…")
+        val p = try { contacts(plate, snippet) } catch (_: Exception) { "" }.filter(Char::isDigit)
+        if (p.length !in 9..11 || !p.startsWith("0")) return ""
+        input.put("contactPhone", p)
+        say("$plate 연락처에서 찾은 번호 ${prettyPhone(p)} 로 고객 등록")
+        return p
+    }
+
     /** 이미 입고한 차: 열려 있는 그 차 화면에서 빈칸만 채움 (새 정비 만들지 않음) */
     private fun runUpdate() {
         hasHistory = true   // 이미 입고한 차 = 이력 있음
@@ -147,6 +164,7 @@ class Intake(
         val r = waitNode(5000) { r -> if (hasText(r, plate) && (hasText(r, "고객 정보") || exact(r, "입고완료") != null || exact(r, "고객") != null)) r else null }
             ?: throw Stop("카호스에서 $plate 화면이 열려 있지 않음 — 그 차를 열어 두고 다시 찍어 주세요")
         val snippet = texts(r).joinToString(" ")
+        if (phone.isEmpty()) phone = fromContacts(snippet)
         if (phone.isNotEmpty()) {
             scrollToText("고객 정보")
             when {

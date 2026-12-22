@@ -50,7 +50,7 @@ class TraceReplayTest {
             val intake = Intake(svc, fake.pkg, inp.optString("plate"), inp.optString("phone"), inp.optString("km"),
                 inp.optString("launcher").ifEmpty { null }.takeIf { it != "null" } ?: "x.Main",
                 inp.optString("fallback").ifEmpty { null }.takeIf { it != "null" }, inp.optBoolean("update"),
-                report = { says.add(it) })
+                report = { says.add(it) }, contacts = { _, _ -> inp.optString("contactPhone") })
             intake.dev = fake
             val want = t.optString("expect").ifEmpty { t.optString("result") }
             val got = intake.execute()

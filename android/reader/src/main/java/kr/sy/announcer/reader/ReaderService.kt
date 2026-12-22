@@ -42,6 +42,12 @@ class ReaderService : AccessibilityService() {
                 dump = { result, json ->
                     // 멈추면 항상, 잘 끝났으면 '화면 기록 모드'일 때만 남김
                     if (result != "ok" || recording()) sendDump("intake-$result", json)
+                },
+                contacts = { p, snippet ->
+                    // 성열카 매니저가 휴대폰 연락처(도우미)에서 찾아 줌 (최대 10초)
+                    try {
+                        contentResolver.call(SCREEN, "lookup", p, Bundle().apply { putString("info", snippet) })?.getString("phone").orEmpty()
+                    } catch (_: Exception) { "" }
                 }).start()
         }
     }

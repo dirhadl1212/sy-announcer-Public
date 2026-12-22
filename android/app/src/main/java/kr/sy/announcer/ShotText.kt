@@ -39,10 +39,10 @@ object ShotText {
     fun read(text: String, carKnown: Boolean, kmFilled: Boolean): Shot {
         val phone = findPhone(text)
         // 번호판 글자로 쓰이는 한글만 (전화번호·글자 섞인 것을 차번호로 잘못 읽지 않게)
-        val plate = Plates.find(text).map(Plates::normalize).firstOrNull { p ->
-            Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
-                (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
-        }
+        fun ok(p: String) = Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
+            (phone == null || !phone.contains(p.filter(Char::isDigit).takeLast(4)))
+        val plate = (Plates.find(text).map(Plates::normalize).firstOrNull(::ok) ?: twoRows(text)?.takeIf(::ok))
+            ?.let { withRegion(it, text) }
         val partial = plate == null && PARTIAL.containsMatchIn(text)
         // 번호판(일부라도)·전화번호가 보이면 주행거리는 절대 안 읽음
         // 아직 차를 모르면 km 글자가 안 읽혀도 계기판 글자(연비·TRIP·℃ …)가 있을 때만 큰 숫자를 주행거리로 봄
@@ -52,6 +52,84 @@ object ShotText {
         val glued = if (plate == null && phone == null && !partial && digitsOnly == null && km == null) gluedPlate(text) else null
         return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text),
             partialPlate = partial, plateDigits = digitsOnly, glued = glued)
+    }
+
+    /** 영업용(노란) 번호판 한글: 바·사·아·자, 택배 '배' — 위에 지역명이 작게 있음 (예: 대구 80 / 배 5855) */
+    private const val BUSINESS_HANGUL = "바사아자배"
+
+    /**
+     * 번호판 줄에 지역명이 안 붙어 읽혔으면 (작은 글씨라 따로 읽히거나 줄 순서가 바뀜) 다른 줄에서 찾아 붙임.
+     *  - 한 줄이 지역명+앞 숫자 ('대구 80', '대구80배') 이면 어느 번호판이든
+     *  - 한 줄이 지역명뿐이면 ('대구') 영업용 번호판일 때만 (자가용 새 번호판에는 지역명이 없음)
+     * '대구광역시' 처럼 다른 글이 붙은 줄은 안 봄 (간판·스티커)
+     */
+    fun withRegion(plate: String, text: String): String {
+        if (Plates.hasRegion(plate)) return plate
+        val front = plate.dropLast(5); val hangul = plate.dropLast(4).last()
+        val re = Regex("^[^0-9A-Za-z가-힣]{0,2}(${Plates.REGION})(\\d{2,3})?([가-힣])?[^0-9A-Za-z가-힣]{0,2}$")
+        for (line in text.lines()) {
+            val m = re.find(line.replace(Regex("\\s+"), "")) ?: continue
+            val (region, digits, h) = m.destructured
+            val fits = when {
+                digits.isNotEmpty() -> digits == front && (h.isEmpty() || h[0] == hangul)
+                else -> h.isEmpty() && hangul in BUSINESS_HANGUL
+            }
+            if (fits) return region + plate
+        }
+        return plate
+    }
+
+    /** 두 줄 번호판이 아래 줄 먼저 읽힘: '배 5855' 줄과 '대구 80' 줄을 합침 (지역명 없는 숫자 줄은 온도 등일 수 있어 안 씀) */
+    fun twoRows(text: String): String? {
+        val lines = text.lines().map { it.replace(Regex("\\s+"), "") }
+        val bottom = lines.firstNotNullOfOrNull { Regex("^([$PLATE_HANGUL])(\\d{4})$").find(it) } ?: return null
+        val top = lines.firstNotNullOfOrNull { Regex("^(${Plates.REGION})(\\d{2,3})$").find(it)?.takeIf { m -> okFront(m.groupValues[2]) } } ?: return null
+        return top.groupValues[1] + top.groupValues[2] + bottom.groupValues[1] + bottom.groupValues[2]
+    }
+
+    /**
+     * 글자 읽기(OCR)가 번호판을 다 읽었을 때 전용 인식기 결과로 바꿀지.
+     *  - 같은 번호에 지역명만 더 읽었으면 (택배·영업용 '대구 80배5855') 보통 확신(0.6)으로도 받음
+     *  - 한글이 다르면 아주 확신할 때(0.9)만, 뒤 4자리가 같아야 함
+     */
+    fun modelFix(ocrPlate: String, model: String?, conf: Float): String? {
+        if (model == null || model == ocrPlate) return null
+        if (Plates.hasRegion(model) && !Plates.hasRegion(ocrPlate) && model.endsWith(ocrPlate) && conf >= 0.6f) return model
+        if (conf >= 0.9f && model.takeLast(4) == ocrPlate.takeLast(4)) {
+            // 지역명은 OCR이 읽은 것을 남김
+            val region = Regex("^(${Plates.REGION})").find(ocrPlate)?.value.orEmpty()
+            val m = if (Plates.hasRegion(model)) model else region + model
+            return m.takeIf { it != ocrPlate }
+        }
+        return null
+    }
+
+    /** 노란 판에서 잘못 읽히는 한글 → 영업용 한글 (ㅐ·ㅏ 를 ㅓ 로 읽음: '배'→'버') */
+    private val BUSINESS_FIX = mapOf('버' to '배', '서' to '사', '어' to '아', '저' to '자')
+
+    /**
+     * 노란(영업용·택배) 번호판: 판 전체를 여러 여백으로 잘라 전용 인식기로 읽은 결과들로 번호를 정함.
+     *  - 확신 0.8 이상이고 뒤 4자리가 OCR 글자에도 있는 결과가 2번 이상 똑같으면 그것 (지역명 '대구' 포함)
+     *  - OCR이 번호판을 다 읽었으면 숫자가 같아야 함 (지역명·한글만 고침)
+     *  - 그런 결과가 없으면 OCR 번호판의 한글만 영업용 한글로 고침 (80버 → 80배)
+     * 바꿀 게 없으면 null
+     */
+    fun yellowPick(ocrPlate: String?, ocrText: String, results: List<Pair<String, Float>>): String? {
+        val good = results.filter { it.second >= 0.8f }.mapNotNull { acceptModel(it.first, ocrText) }
+        val digitsOf = { p: String -> p.filter(Char::isDigit) }
+        val cand = good.groupingBy { it }.eachCount().filter { it.value >= 2 }.maxByOrNull { it.value }?.key
+            ?.takeIf { it.dropLast(4).last() in BUSINESS_HANGUL }
+            ?.takeIf { ocrPlate == null || digitsOf(it) == digitsOf(ocrPlate) }
+        if (cand != null) {
+            // OCR이 지역명을 읽었는데 인식기는 못 읽었으면 OCR 지역명 유지
+            val region = if (!Plates.hasRegion(cand) && ocrPlate != null) Regex("^(${Plates.REGION})").find(ocrPlate)?.value.orEmpty() else ""
+            return (region + cand).takeIf { it != ocrPlate }
+        }
+        if (ocrPlate == null) return null
+        val i = ocrPlate.length - 5
+        val h = ocrPlate[i]
+        val fixed = BUSINESS_FIX[h] ?: return null
+        return ocrPlate.substring(0, i) + fixed + ocrPlate.substring(i + 1)
     }
 
     /**
@@ -137,6 +215,10 @@ object ShotText {
             Regex("(?<![0-9])(\\d{1,3}(?:[ ,]\\d{3})+(?![0-9])|\\d+(?:\\.\\d+)?)").findAll(fixed).forEach { m ->
                 val after = fixed.substring(m.range.last + 1)
                 if (!unit.matchesAt(after, 0) && !after.trimStart().startsWith("km")) return@forEach
+                // km/h(속도계), km/L(연비)는 주행거리 단위가 아님
+                if (after.trimStart().drop(2).trimStart().startsWith("/")) return@forEach
+                // 속도계 눈금이 붙어 읽힌 것 ('100 120 km/h' → 100120) 은 뺌
+                if (scaleJoin(m.value)) return@forEach
                 val raw = m.value.replace(" ", "")
                 if (Regex("\\.\\d{1,2}$").containsMatchIn(raw)) return@forEach
                 // 바로 앞 글(같은 줄 앞 14자, 또는 윗줄)이 '주행가능거리'면 남은 거리라 뺌
@@ -145,8 +227,70 @@ object ShotText {
                 raw.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1..2_000_000 }?.let { cands.add(it) }
             }
         }
-        // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시. km 앞 숫자가 없으면 아무것도 안 넣음
-        return cands.filter { it >= 1000 }.maxOrNull()?.let { it.toString() to true }
+        // 규칙(사장님 확인 2026-12-17): 'km' 바로 앞 숫자만, 1,000 미만은 무시
+        cands.filter { it >= 1000 }.maxOrNull()?.let { return it.toString() to true }
+        // 'ODO' 바로 옆 숫자 (km 를 m 로 읽거나 km 를 못 읽음, 2026-12-21 '59352m ODO') → 확인 필요(노란색)
+        odoLabel(text)?.let { return it to false }
+        // km 앞 숫자가 없음: 'km' 표시가 없는 계기판(SM5 임프레션 등, 2026-12-19)이면 따로 떨어진 큰 숫자를 확인 필요로 넣음
+        return bareOdo(text, cue = text0)?.let { it to false }
+    }
+
+    /** 띄어 읽힌 숫자가 속도계 눈금들이 붙은 것인지 ('120 140' → 120140 이 되면 안 됨): 모든 덩어리가 10의 배수이고 300 이하 */
+    private fun scaleJoin(v: String): Boolean {
+        val parts = v.split(' ', ',').filter { it.isNotEmpty() }
+        return parts.size >= 2 && parts.all { p -> p.toIntOrNull()?.let { it in 0..300 && it % 10 == 0 } == true }
+    }
+
+    /** 'ODO' 글자 바로 앞·뒤의 4~7자리 숫자 (뒤에 붙은 m·km 허용). 소수점·영어에 붙은 숫자(P4397)는 아님 */
+    private fun odoLabel(text: String): String? {
+        val n = "(?<![0-9A-Za-z.,])(\\d{4,7})(?![0-9.,])"
+        val re = Regex("(?i)ODO\\s*:?\\s*$n|$n\\s*(?:k?m)?\\s+ODO\\b")
+        val skip = Regex("(?i)가능|잔여|남은|DTE|RANGE|TRIP|구간")
+        return re.findAll(text).mapNotNull { m ->
+            val g = m.groups[1] ?: m.groups[2] ?: return@mapNotNull null
+            // 그 숫자가 있는 줄(과 숫자만 있는 줄이면 윗줄)이 주행가능거리·구간거리면 뺌
+            val start = text.lastIndexOf('\n', g.range.first - 1) + 1
+            val end = text.indexOf('\n', g.range.last).let { if (it < 0) text.length else it }
+            val line = text.substring(start, end)
+            val prev = if (start > 0) text.substring(text.lastIndexOf('\n', start - 2) + 1, start - 1) else ""
+            // 숫자 바로 앞(사이에 다른 숫자 없이)에 '주행가능거리'·'TRIP' 이 있으면 그 값 ('TRIPA P4397 59352m' 의 59352 는 아님)
+            val before = line.substring(0, g.range.first - start)
+            val label = skip.findAll(before).lastOrNull()
+            if ((label != null && before.substring(label.range.last + 1).none(Char::isDigit)) ||
+                (before.isBlank() && skip.containsMatchIn(prev))) null
+            else g.value.toLongOrNull()
+        }.filter { it in 1000..2_000_000 }.maxOrNull()?.toString()
+    }
+
+    /** 속도계 눈금 숫자 (20, 40 … 260) */
+    private val SPEED_SCALE = (20..260 step 20).map(Int::toString).toSet()
+
+    /** 계기판이 분명한 글자: km·ODO·TRIP·rpm·연비·온도(℃) 또는 속도계 눈금 3개 이상 */
+    private fun dashCue(text: String): Boolean {
+        if (DASH.containsMatchIn(text) || Regex("연비|℃|°\\s*[cC]|구간|적산").containsMatchIn(text)) return true
+        return Regex("(?<![0-9.])\\d{2,3}(?![0-9.])").findAll(text).map { it.value }.filter { it in SPEED_SCALE }.toSet().size >= 3
+    }
+
+    /**
+     * 'km' 표시 없는 총 주행거리: 계기판 글자가 함께 보일 때만, 따로 떨어진 4~7자리 숫자(또는 세 자리씩 띄어진 숫자) 중 가장 큰 것.
+     * 소수점·시계(12:30)·영어 글자에 붙은 숫자(x1000)·구간거리(TRIP)·주행가능거리 줄의 숫자는 뺌.
+     * 영어 글자를 숫자로 바꾸지 않음 (상자 글씨를 숫자로 만들지 않게)
+     */
+    private fun bareOdo(text: String, cue: String): String? {
+        if (!dashCue(cue)) return null  // 온도(℃)는 지우기 전 글자로 봄
+        val range = Regex("가능|잔여|남은|DTE|RANGE|Range|range")
+        val trip = Regex("(?i)TRIP|구간")
+        val num = Regex("(?<![0-9A-Za-z.:,/])(\\d{1,3}(?: \\d{3})+|\\d{1,3}(?:,\\d{3})+|\\d{4,7})(?![0-9A-Za-z.:,/])")
+        val lines = text.lines()
+        val cands = ArrayList<Long>()
+        for ((i, line) in lines.withIndex()) {
+            if (range.containsMatchIn(line) || trip.containsMatchIn(line)) continue
+            // 숫자만 있는 줄인데 윗줄이 '주행가능거리'·'TRIP' 이면 그 값이라 뺌
+            val prev = lines.getOrNull(i - 1) ?: ""
+            if (line.none { it.isLetter() } && (range.containsMatchIn(prev) || Regex("(?i)^\\s*TRIP\\s*[AB]?\\s*$").matches(prev))) continue
+            num.findAll(line).filterNot { scaleJoin(it.value) }.forEach { m -> m.value.filter(Char::isDigit).toLongOrNull()?.takeIf { it in 1000..2_000_000 }?.let(cands::add) }
+        }
+        return cands.maxOrNull()?.toString()
     }
 
 
@@ -187,12 +331,17 @@ object ShotText {
         fun <T> vote(xs: List<T?>): T? = xs.filterNotNull().groupingBy { it }.eachCount()
             .maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
         return when (k) {
-            Kind.PLATE -> if (photo.plate != null) photo else vote(same.map { it.plate })?.let { p ->
+            // 사진이 지역명 없이 읽었는데 화면들이 같은 번호에 지역명까지 읽었으면 붙임 (대구 80배5855)
+            Kind.PLATE -> if (photo.plate != null) vote(same.map { it.plate })?.takeIf { p ->
+                Plates.hasRegion(p) && !Plates.hasRegion(photo.plate) && p.endsWith(photo.plate) }?.let { p ->
+                Shot(plate = p, phone = photo.phone, km = null, dashboard = false, partialPlate = false) } ?: photo
+            else vote(same.map { it.plate })?.let { p ->
                 Shot(plate = p, phone = null, km = null, dashboard = false, partialPlate = false) } ?: photo
             Kind.PHONE -> if (photo.phone != null) photo else vote(same.map { it.phone })?.let { ph ->
                 Shot(plate = null, phone = ph, km = null, dashboard = false, partialPlate = false) } ?: photo
             Kind.DASH -> if (photo.km != null) photo else vote(same.map { it.km })?.let { km ->
-                Shot(plate = null, phone = null, km = km, dashboard = false, partialPlate = false) } ?: photo
+                // km 표시 없이 읽은 값이면 확인 표시(노란색) 그대로
+                Shot(plate = null, phone = null, km = km, kmSure = same.any { it.km == km && it.kmSure }, dashboard = false, partialPlate = false) } ?: photo
             Kind.NONE -> photo
         }
     }

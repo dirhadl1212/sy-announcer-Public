@@ -23,6 +23,13 @@ class ScreenProvider : ContentProvider() {
             "bye" -> ps.onReader(false)
             "intake" -> Intakes.onProgress(ctx, arg.orEmpty())
             "dump" -> extras?.getByteArray("gz")?.let { Diag.save(ctx, arg.orEmpty().ifEmpty { "dump" }, it) }
+            // 입고 중 전화번호를 안 찍은 차: 연락처 이름이 '차 이름+뒤4자리' 또는 차번호 전체로 확실히 맞을 때만 번호를 줌
+            "lookup" -> {
+                val plate = Plates.normalize(arg.orEmpty())
+                if (plate.isEmpty()) return Bundle()
+                val r = Contact.lookupBlocking(ctx, plate, extras?.getString("info").orEmpty(), needStrong = true)
+                return Bundle().apply { if (r != null && r.strong && r.phone.isNotEmpty()) putString("phone", r.phone) }
+            }
             "screen" -> {
                 val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
                 val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)

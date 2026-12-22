@@ -2,7 +2,7 @@ package kr.sy.announcer
 
 /** 한국 차량 번호판 찾기 / 표시 / 읽기 */
 object Plates {
-    private const val REGION =
+    const val REGION =
         "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주"
     private val FIND = Regex("(?<!\\d)(?:(?:$REGION)\\s?)?\\d{2,3}\\s?[가-힣]\\s?\\d{4}(?!\\d)")
     private val FULL = Regex("^($REGION)?(\\d{2,3})([가-힣])(\\d{4})$")
@@ -21,6 +21,9 @@ object Plates {
     fun normalize(s: String) = s.replace(SPACES, "")
 
     fun isPlate(s: String) = FULL.matches(normalize(s))
+
+    /** 앞에 지역명(대구 등)이 붙은 번호판인지 */
+    fun hasRegion(p: String) = FULL.matchEntire(normalize(p))?.groupValues?.get(1)?.isNotEmpty() == true
 
     /** "83머4472" → "83머 4472" */
     fun pretty(p: String?): String {

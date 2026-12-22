@@ -386,10 +386,14 @@ class CaptureActivity : ComponentActivity() {
                     val m = PlateModel.read(this, c) ?: return@mapNotNull null
                     ShotText.acceptModel(m.first, text)?.let { it to m.second }
                 }.maxByOrNull { it.second }?.takeIf { it.second >= 0.6f }
+                // 노란 번호판(택배 '대구 80배 5855'): 판 전체로 다시 읽은 결과가 우선
+                val yellow = if (box == null) null else yellowLook(file, box, text, plateNow)
                 val out = when {
+                    yellow != null -> (if (plateNow != null) text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "") else text).let { "$yellow\n$it" }
                     // OCR이 번호판을 다 읽었으면: 숫자가 같고 전용 인식기가 아주 확신할 때만 한글을 바로잡음
-                    plateNow != null -> if (best != null && best.first != plateNow && best.second >= 0.9f && best.first.takeLast(4) == plateNow.takeLast(4))
-                        text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "") .let { "${best.first}\n$it" } else text
+                    // (지역명만 더 읽었으면 보통 확신으로도 — 택배차 '대구 80배5855')
+                    plateNow != null -> ShotText.modelFix(plateNow, best?.first, best?.second ?: 0f)?.let { fixed ->
+                        text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "").let { "$fixed\n$it" } } ?: text
                     best != null -> "${best.first}\n$text"
                     else -> text
                 }
@@ -399,20 +403,33 @@ class CaptureActivity : ComponentActivity() {
         }
 
         // 주행거리: 그 줄만 크게 키워 한 번 더 읽음 (1↔4 같은 오인식 확인)
-        val line = if (first.km != null && first.kmSure) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
+        //  (노란색=확인 필요 값도: 계기판 글꼴 6을 5로 읽는 등 — 2026-12-21 69362 를 59352 로)
+        val line = if (first.km != null) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
         val box = line?.boundingBox
         val crop = box?.let { cropUp(file, it, padX = it.width() / 4 + 20, padTop = it.height() / 2 + 20, padBottom = it.height() / 2 + 20, maxScale = 4f) }
         if (crop == null) { done(text, null); return }
         reader.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { t2 ->
+                // 잘라 읽은 칸에 'ODO'·'km' 가 안 들어갈 수 있어, 그때는 같은 자릿수 숫자 덩어리
                 val km2 = ShotText.odometer(t2.text)
+                    ?: Regex("(?<![0-9.])\\d{4,7}(?![0-9.])").findAll(t2.text).map { it.value }.firstOrNull { it.length == first.km!!.length }
                 done(text, km2?.takeIf { it != first.km && it.length == first.km!!.length })
             }
             .addOnFailureListener { done(text, null) }
     }
 
     /** 사진에서 그 칸(화면 기준 좌표)만 잘라 글자 높이가 충분하게 키움. 사진 회전(EXIF) 반영 */
-    private fun cropUp(file: File, box: android.graphics.Rect, padX: Int, padTop: Int, padBottom: Int, maxScale: Float): android.graphics.Bitmap? = try {
+    private fun cropUp(file: File, box: android.graphics.Rect, padX: Int, padTop: Int, padBottom: Int, maxScale: Float): android.graphics.Bitmap? {
+        // 위아래·옆으로 여유를 두고 자름 (한글이 숫자 사이에 있어도 잘리지 않게)
+        val part = decodeShown(file, android.graphics.Rect(box.left - padX, box.top - padTop, box.right + padX, box.bottom + padBottom))?.first ?: return null
+        // 글자 줄 높이 약 200px 이 되게 (최대 4배)
+        val lineH = maxOf(1, box.height())
+        val k = (200f / lineH).coerceIn(minOf(1f, maxScale), maxScale)
+        return if (k == 1f) part else android.graphics.Bitmap.createScaledBitmap(part, maxOf(1, (part.width * k).toInt()), maxOf(1, (part.height * k).toInt()), true)
+    }
+
+    /** 사진에서 화면 기준 좌표(회전 반영) 칸을 원래 크기로 잘라 옴 → (그림, 사진 밖을 뺀 실제 칸) */
+    private fun decodeShown(file: File, want: android.graphics.Rect): Pair<android.graphics.Bitmap, android.graphics.Rect>? = try {
         val rot = when (android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
             android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
             android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
@@ -421,26 +438,40 @@ class CaptureActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         val dec = android.graphics.BitmapRegionDecoder.newInstance(file.path, false)!!
         val w = dec.width; val h = dec.height
-        // 위아래·옆으로 여유를 두고 자름 (한글이 숫자 사이에 있어도 잘리지 않게)
-        val b = android.graphics.Rect(box.left - padX, box.top - padTop, box.right + padX, box.bottom + padBottom)
-        val raw = when (rot) {
-            90 -> android.graphics.Rect(b.top, h - b.right, b.bottom, h - b.left)
-            180 -> android.graphics.Rect(w - b.right, h - b.bottom, w - b.left, h - b.top)
-            270 -> android.graphics.Rect(w - b.bottom, b.left, w - b.top, b.right)
-            else -> b
-        }
-        if (!raw.intersect(0, 0, w, h)) null else {
-            val part = dec.decodeRegion(raw, null); dec.recycle()
-            val m = android.graphics.Matrix().apply {
-                postRotate(rot.toFloat())
-                // 글자 줄 높이 약 200px 이 되게 (최대 4배)
-                val lineH = maxOf(1, box.height())
-                val k = (200f / lineH).coerceIn(minOf(1f, maxScale), maxScale)
-                postScale(k, k)
+        val sw = if (rot == 90 || rot == 270) h else w; val sh = if (rot == 90 || rot == 270) w else h
+        val b = android.graphics.Rect(want)
+        if (!b.intersect(0, 0, sw, sh)) { dec.recycle(); null } else {
+            val raw = when (rot) {
+                90 -> android.graphics.Rect(b.top, h - b.right, b.bottom, h - b.left)
+                180 -> android.graphics.Rect(w - b.right, h - b.bottom, w - b.left, h - b.top)
+                270 -> android.graphics.Rect(w - b.bottom, b.left, w - b.top, b.right)
+                else -> android.graphics.Rect(b)
             }
-            android.graphics.Bitmap.createBitmap(part, 0, 0, part.width, part.height, m, true)
+            val part = dec.decodeRegion(raw, null); dec.recycle()
+            val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
+            android.graphics.Bitmap.createBitmap(part, 0, 0, part.width, part.height, m, true) to b
         }
     } catch (_: Exception) { null }
+
+    /**
+     * 노란 번호판(영업용·택배)이면 판 전체를 잘라 전용 인식기로 여러 번 읽음 → ShotText.yellowPick.
+     * 노란 판이 아니면 null (일반 번호판은 예전 그대로)
+     */
+    private fun yellowLook(file: File, box: android.graphics.Rect, text: String, plateNow: String?): String? {
+        // 판이 글자 줄보다 옆으로 꽤 넓을 수 있음 (왼쪽 지역명·나사)
+        val (bmp, at) = decodeShown(file, android.graphics.Rect(box.left - box.width(), box.top - box.height() * 2,
+            box.right + box.width(), box.bottom + box.height() * 2)) ?: return null
+        val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val pb = PlateColor.yellowBounds(px, bmp.width, bmp.height, box.left - at.left, box.top - at.top,
+            box.right - at.left, box.bottom - at.top) ?: return null
+        val pw = pb[2] - pb[0]; val ph = pb[3] - pb[1]
+        val results = PlateColor.PADS.mapNotNull { (x, y) ->
+            val l = maxOf(0, (pb[0] - pw * x).toInt()); val t = maxOf(0, (pb[1] - ph * y).toInt())
+            val r = minOf(bmp.width, (pb[2] + pw * x).toInt() + 1); val b = minOf(bmp.height, (pb[3] + ph * y).toInt() + 1)
+            if (r - l < 8 || b - t < 4) null else PlateModel.read(this, android.graphics.Bitmap.createBitmap(bmp, l, t, r - l, b - t))
+        }
+        return ShotText.yellowPick(plateNow, text, results)
+    }
 
     private fun sort(tmp: File, text: String, kmAlt: String? = null) {
         val got = ArrayList<String>()

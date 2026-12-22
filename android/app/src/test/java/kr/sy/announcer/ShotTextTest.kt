@@ -87,8 +87,8 @@ class ShotTextTest {
     //  안 읽는 것: 온도, 구간거리(소수점), 주행가능거리, 속도계 눈금, rpm 눈금, 시계, 기어, 연비
     @Test fun 규칙_계기판() {
         assertEquals("156564", ShotText.read("P 10 °c 156564km", false, false).km)
-        // km 앞 숫자가 없으면 비움 (가장 큰 숫자를 고르지 않음)
-        assertNull(ShotText.read("평균연비 12.3\n87472\n23℃", false, false).km)
+        // km 앞 숫자가 없을 때: 계기판 글자가 있으면 따로 떨어진 큰 숫자를 노란색(확인 필요)으로 넣음 (2026-12-19 SM5 임프레션, 아래 테스트)
+        ShotText.read("평균연비 12.3\n87472\n23℃", false, false).let { assertEquals("87472", it.km); assertTrue(!it.kmSure) }
         assertNull(ShotText.read("TRIP A\n2610 km\n156564", true, false).km?.takeIf { it == "156564" })
         // 1,000 미만 무시
         assertNull(ShotText.read("주행가능거리 671 km", false, false).km)
@@ -271,5 +271,129 @@ class ShotTextTest {
     @Test fun 합치기_정비사진은_그대로() {
         val m = ShotText.merge(r("엔진오일"), listOf(r("엔진오일"), r("BOSCH")))
         assertNull(m.plate); assertNull(m.km); assertNull(m.phone)
+    }
+
+    // ── 실제 사례 (2026-12-19): SM5 임프레션은 주행거리 숫자 뒤에 'km' 표시가 없어 못 읽음 ──
+    //  계기판 글자(ODO·TRIP·km/h·연비·℃·속도계 눈금 …)가 함께 보일 때만, 따로 떨어진 4~7자리 숫자를 주행거리로 넣고
+    //  노란색 '확인' 표시 (kmSure=false). 번호판·전화번호·부품 번호는 여전히 절대 안 됨
+    @Test fun km_표시_없는_계기판() {
+        val cases = mapOf(
+            "ODO 123456" to "123456",
+            "ODO\n123456" to "123456",
+            "TRIP A 55.3\n123456" to "123456",
+            "123 456\nTRIP B 1234.5" to "123456",
+            "20\n40\n60\n80\n100\n120\n140\n160\nkm/h\n87472" to "87472",
+            "x1000r/min\n87472\n12:30" to "87472",
+            "23℃\n156564\nP R N D" to "156564",
+            "평균연비 9.8 km/L\n156564" to "156564",
+        )
+        for ((t, want) in cases) {
+            for (known in listOf(false, true)) {
+                val s = ShotText.read(t, carKnown = known, kmFilled = false)
+                assertEquals(t, want, s.km); assertTrue(t, !s.kmSure); assertTrue(t, !s.plateLike)
+                assertEquals(t, ShotText.Kind.DASH, ShotText.kind(s))
+            }
+        }
+        // km 옆 숫자가 있으면 그게 우선이고 확실(흰색)
+        ShotText.read("ODO 87472 km\n123456", false, false).let { assertEquals("87472", it.km); assertTrue(it.kmSure) }
+    }
+
+    @Test fun km_표시_없는_계기판_안읽는것() {
+        for (t in listOf(
+            // 계기판 글자 없이 숫자만 → 번호판·부품 번호일 수 있어 안 넣음
+            "123456", "87472", "12345", "PART NO 123456", "BOSCH\n0 986 4B2 044",
+            // 구간거리 줄(점 빠짐), 주행가능거리, 시계, rpm 눈금, 연도처럼 보이는 1,000 미만
+            "TRIP 2610", "주행가능거리 6710\nODO", "주행가능거리\n6710\nTRIP", "12:30\nODO", "x1000\n1 2 3 4 5 6 7", "ODO 671",
+            // 소수점 있는 숫자
+            "ODO 1234.5",
+        )) {
+            assertNull(t, ShotText.read(t, carKnown = true, kmFilled = false).km)
+        }
+        // 번호판(일부라도)·전화번호가 보이면 계기판 글자가 있어도 주행거리 없음
+        for (t in listOf("ODO\n39도 9324", "TRIP\n도 9324", "23℃\n010-2345-6789", "km/h\n39도9324\n123456")) {
+            assertNull(t, ShotText.read(t, carKnown = false, kmFilled = false).km)
+        }
+    }
+
+    @Test fun 합치기_km_없는_계기판은_확인표시_유지() {
+        val m = ShotText.merge(r("ODO"), listOf(r("ODO\n123456"), r("ODO 123456")))
+        assertEquals("123456", m.km); assertTrue(!m.kmSure)
+    }
+
+    // ── 택배·영업용(노란) 번호판: 위에 작은 지역명 (2026-12-21 '대구 80배 5855' 를 '80배 5855' 로 읽음) ──
+    @Test fun 지역명_번호판() {
+        for (t in listOf(
+            "대구 80\n배 5855", "대구80배5855", "대구 80배 5855",
+            // 지역명이 따로 떨어져 읽히거나 줄 순서가 바뀜
+            "대구\n\n80배 5855", "80배 5855\n대구", "배 5855\n대구 80", "80배5855\n대구 80", "대 구\n80 배 5855", "· 대구 ·\n80배 5855",
+        )) {
+            val s = ShotText.read(t, carKnown = false, kmFilled = false)
+            assertEquals(t, "대구80배5855", s.plate)
+            assertNull(t, s.km)
+        }
+        assertEquals("대구 80배 5855", Plates.pretty("대구80배5855"))
+    }
+
+    @Test fun 지역명_엉뚱하게_붙이지_않음() {
+        // 자가용(지역명 없는 번호판) 옆에 '서울' 글자만 있으면 안 붙임
+        assertEquals("12가3456", ShotText.read("12가 3456\n서울", false, false).plate)
+        // 간판·스티커 글
+        assertEquals("80배5855", ShotText.read("80배 5855\n대구광역시 택배", false, false).plate)
+        // 앞 숫자가 다른 지역명 줄
+        assertEquals("80배5855", ShotText.read("80배 5855\n대구 81", false, false).plate)
+        // 지역명 없는 숫자 줄은 위 줄로 안 씀 (반쪽 번호판 → 다시 찍기)
+        val s = ShotText.read("배 5855\n23", false, false)
+        assertNull(s.plate); assertTrue(s.partialPlate)
+    }
+
+    @Test fun 전용인식기가_지역명을_더_읽음() {
+        assertEquals("대구80배5855", ShotText.modelFix("80배5855", "대구80배5855", 0.7f))
+        assertNull(ShotText.modelFix("80배5855", "대구80배5855", 0.5f))
+        assertNull(ShotText.modelFix("80배5855", "80배5855", 0.95f))
+        // 한글이 다르면 아주 확신할 때만, 지역명은 OCR 것 유지
+        assertNull(ShotText.modelFix("80바5855", "80배5855", 0.8f))
+        assertEquals("80배5855", ShotText.modelFix("80바5855", "80배5855", 0.95f))
+        assertEquals("대구80배5855", ShotText.modelFix("대구80바5855", "80배5855", 0.95f))
+        // 뒤 4자리가 다르면 안 바꿈
+        assertNull(ShotText.modelFix("80배5855", "대구80배5856", 0.99f))
+    }
+
+    @Test fun 합치기_화면들이_지역명까지_읽었으면_붙임() {
+        val photo = r("80배 5855")
+        val m = ShotText.merge(photo, listOf(r("대구 80\n배 5855"), r("대구80배5855"), r("80배5855")))
+        assertEquals("대구80배5855", m.plate)
+        // 한 번만이면 안 붙임
+        assertEquals("80배5855", ShotText.merge(photo, listOf(r("대구 80\n배 5855"), r("80배5855"))).plate)
+    }
+
+    // ── 실제 사례 (2026-12-21, 64무5128): 계기판 ODO 69362 km. 사진 글자 '180 - 200 TRIPA P4397 59352m ODO ECO'
+    //  (km→m, 6→5 오인식), 비추는 동안 속도계 눈금 '120 140' 을 붙여 120140 이 들어감 ──
+    @Test fun 속도계_눈금은_주행거리가_아님() {
+        for (t in listOf("120 140", "140\n120 140\nkm/h", "100 120 km/h", "120 140 km/h\n160\n180", "ODO\n120 140", "160 180\n200\nTRIP", "20 40 60 80 100 120 km/h")) {
+            assertNull(t, ShotText.read(t, carKnown = true, kmFilled = false).km)
+        }
+        // 화면들이 눈금을 두 번 읽어도 주행거리로 안 채움
+        val m = ShotText.merge(r("180 - 200 TRIPA P4397 ODO ECO"), listOf(r("120 140\nkm/h"), r("120 140 km/h"), r("140\n120 140")))
+        assertNull(m.km)
+        // 진짜 세 자리씩 띄어 읽힌 주행거리는 그대로
+        assertEquals("87472", ShotText.read("87 472 km", true, false).km)
+        assertEquals("156564", ShotText.read("156 564 km", true, false).km)
+    }
+
+    @Test fun ODO_옆_숫자() {
+        // 실제 사진 글자 그대로: 숫자는 ODO 옆이고 km 가 m 로 읽힘 → 넣되 노란색(확인)
+        val s = ShotText.read("180 - 200 TRIPA P4397 59352m ODO ECO", carKnown = true, kmFilled = false)
+        assertEquals("59352", s.km); assertTrue(!s.kmSure); assertTrue(!s.plateLike)
+        for ((t, want) in mapOf(
+            "180\n200\nTRIPA\nP4397\n69362m\nODO\nECO" to "69362",
+            "TRIP A P 439.7\nODO 69362m" to "69362",
+            "ODO 69362" to "69362",
+            "69362 ODO" to "69362",
+            "180 200\nODO 69362km" to "69362",
+        )) assertEquals(t, want, ShotText.read(t, true, false).km)
+        // 구간거리(P4397, 점 빠짐)는 아님
+        assertNull(ShotText.read("TRIPA P4397\nODO", true, false).km)
+        // 'm' 은 계기판 글자가 있을 때만 단위로 봄 (부품 사진 '5000m' 등)
+        assertNull(ShotText.read("CABLE 5000m", true, false).km)
     }
 }

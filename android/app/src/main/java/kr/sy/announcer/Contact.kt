@@ -182,11 +182,12 @@ object Contact {
     }
 
     /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
-    fun lookupBlocking(ctx: Context, plate: String, info: String): Found? {
+    fun lookupBlocking(ctx: Context, plate: String, info: String, needStrong: Boolean = false): Found? {
         val old = found[plate]
         // PC 화면에는 차 이름이 잘 보이므로, 전에 '못 찾음'이었으면 PC 글로 다시 찾아봄
-        if (old != null && !old.stale && old.phone.isNotEmpty()) return old
-        if (old != null && old.phone.isEmpty()) found.remove(plate)
+        // (카호스 입고는 확실한 번호만 쓰므로, 전에 뒤 4자리로만 맞았으면 지금 차 화면 글로 다시 찾아봄)
+        if (old != null && !old.stale && old.phone.isNotEmpty() && (old.strong || !needStrong)) return old
+        if (old != null && (old.phone.isEmpty() || needStrong)) found.remove(plate)
         asked.remove(plate)
         lookup(ctx, plate, info)
         val until = System.currentTimeMillis() + 10_000L
