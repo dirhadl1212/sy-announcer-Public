@@ -52,7 +52,7 @@ object Contact {
     } catch (_: Exception) { false }
 
     /** 도우미 최신 번호 (caller/build.gradle.kts의 versionCode와 같게). 도우미가 실제로 바뀔 때만 올림 */
-    const val HELPER_VERSION = 30003L
+    const val HELPER_VERSION = 30004L
 
     private fun dialIntent(phone: String): Intent =
         Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
