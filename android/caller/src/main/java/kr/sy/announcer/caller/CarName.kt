@@ -45,6 +45,9 @@ object CarName {
         "스포티지" to setOf("QL"),
     )
 
+    /** '제네시스' 바로 뒤의 차 이름 (G70·G80·G90·GV60·GV70·GV80·EQ900) */
+    private val GENESIS = Regex("^[\\s(\\-]*(?:더\\s?뉴\\s?|디\\s?올\\s?뉴\\s?|올\\s?뉴\\s?)?(GV\\d{2}|G\\d{2}|EQ900)(?![0-9A-Za-z])", RegexOption.IGNORE_CASE)
+
     private val ALIAS = mapOf("소나타" to "쏘나타", "그랜져" to "그랜저", "산타페" to "싼타페")
 
     /** 차번호 주변 글에서 짧은 차 이름 (못 찾으면 null) */
@@ -84,6 +87,8 @@ object CarName {
         val model = ALIAS[raw] ?: raw
         var rest = s.substring(bestAt + raw.length).trimStart(' ', '[', '-', '_', '/')
         if (model == "포터" || model == "봉고") rest = rest.removePrefix("2").removePrefix("II").removePrefix("Ⅱ").trimStart()
+        // 카호스는 '제네시스 GV80', '제네시스 (G80)' 처럼 회사 이름 뒤에 차 이름을 씀 → GV80·G80 처럼 세분화 (사장님 2026-12-22)
+        if (model == "제네시스") GENESIS.find(rest)?.let { return it.groupValues[1].uppercase() }
 
         // 세대 코드: 바로 뒤(아반떼 AD) 또는 그 차 이름 칸의 괄호 안(LF 쏘나타 (LF), 스포티지 더 볼드 (QL))
         val codes = GEN[model].orEmpty()
