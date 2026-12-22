@@ -48,6 +48,9 @@ class ReaderService : AccessibilityService() {
                     try {
                         contentResolver.call(SCREEN, "lookup", p, Bundle().apply { putString("info", snippet) })?.getString("phone").orEmpty()
                     } catch (_: Exception) { "" }
+                },
+                finished = { p, ph, snippet ->
+                    tell("intakeDone", p, Bundle().apply { putString("phone", ph); putString("info", snippet) })
                 }).start()
         }
     }
