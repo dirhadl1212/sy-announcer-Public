@@ -29,6 +29,8 @@ class Intake(
     private val dump: (result: String, json: String) -> Unit = { _, _ -> },
     /** 전화번호를 안 찍었을 때: (차번호, 카호스 차 화면 글) → 휴대폰 연락처에서 확실히 맞는 번호 (없으면 "") */
     private val contacts: (plate: String, snippet: String) -> String = { _, _ -> "" },
+    /** 입고가 잘 끝나면: (차번호, 전화번호, 카호스 차 화면 글) → 휴대폰 연락처에 없으면 '차 이름 뒤4자리'로 저장 */
+    private val finished: (plate: String, phone: String, snippet: String) -> Unit = { _, _, _ -> },
 ) {
     companion object {
         @Volatile var running = false
@@ -61,6 +63,8 @@ class Intake(
     /** 입고 처리 (끝날 때까지 기다림). 결과: "ok" / "stop" / "error" */
     /** 끝 알림에 덧붙일 주의 (예: 주행거리를 못 넣음) */
     private var warn = ""
+    /** 카호스 차 화면 글 (차 이름 찾기용) */
+    private var carText = ""
 
     internal fun execute(): String {
         val (result, msg) = try {
@@ -69,6 +73,8 @@ class Intake(
         }
         catch (e: Stop) { "stop" to "카호스 입고 멈춤: ${e.message}" }
         catch (e: Exception) { "error" to "카호스 입고 오류: ${e.message ?: e.javaClass.simpleName}" }
+        // 끝나면 이 고객을 휴대폰 연락처에도 (없을 때만 — 이름·번호 같이)
+        if (result == "ok" && phone.isNotEmpty() && plate.isNotEmpty()) try { finished(plate, phone, carText) } catch (_: Exception) {}
         // 멈추면 그때 화면과 지금까지 누른 순서를 기록으로 남김 (스크린샷 대신)
         try { dump(result, trace.json(root(), result, msg, version)) } catch (_: Exception) {}
         say(if (result == "ok") msg else "$msg (화면 기록 저장됨)")
@@ -116,6 +122,7 @@ class Intake(
             ?: throw Stop("새 정비 화면이 안 열림")
         sleep(300)
         val snippet = texts(root() ?: detail).joinToString(" ")
+        carText = snippet
 
         // 고객
         if (phone.isEmpty()) phone = fromContacts(snippet)
@@ -164,6 +171,7 @@ class Intake(
         val r = waitNode(5000) { r -> if (hasText(r, plate) && (hasText(r, "고객 정보") || exact(r, "입고완료") != null || exact(r, "고객") != null)) r else null }
             ?: throw Stop("카호스에서 $plate 화면이 열려 있지 않음 — 그 차를 열어 두고 다시 찍어 주세요")
         val snippet = texts(r).joinToString(" ")
+        carText = snippet
         if (phone.isEmpty()) phone = fromContacts(snippet)
         if (phone.isNotEmpty()) {
             scrollToText("고객 정보")

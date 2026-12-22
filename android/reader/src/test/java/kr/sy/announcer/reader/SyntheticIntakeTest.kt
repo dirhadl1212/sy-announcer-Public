@@ -259,4 +259,37 @@ class SyntheticIntakeTest {
         assertTrue(log, fake.log.any { it.contains("← '01056886672'") && it.contains("화면 4") })
         assertEquals(log, 5, fake.current)
     }
+
+    // 2026-12-22 사장님: 입고가 끝나면 그 고객을 휴대폰 연락처에도 (이름 '차 이름 뒤4자리' + 전화번호). 저장 여부 판단은 도우미(ContactSaver)
+    @Test fun 입고끝나면_연락처저장_요청() {
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2, "12가3456")
+            .rule(2, "click", "등록하기", 3)
+            .rule(3, "click", "고객 등록", 4)
+            .rule(4, "settext", "입력칸(고객 검색)", 5)
+            .rule(5, "click", "신규 고객 추가", 6)
+            .rule(6, "click", "등록", 7)
+            .rule(7, "click", "입고완료", 9)
+            .rule(9, "click", "입고완료하기", 10)
+        val says = ArrayList<String>(); val saved = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "01012345678", "", "x.Main", null, false, report = { says.add(it) },
+            finished = { p, ph, snip -> saved.add("$p/$ph/${CarName.contactName(snip, p)}") })
+            .also { it.dev = fake }.execute()
+        val log = "기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n")
+        assertEquals(log, "ok", r)
+        assertEquals(log, listOf("12가3456/01012345678/쏘렌토3456"), saved)
+    }
+
+    @Test fun 입고가_멈추면_연락처저장_안함() {
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2)
+        val saved = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "01012345678", "", "x.Main", null, false, report = { },
+            finished = { p, ph, _ -> saved.add("$p/$ph") })
+            .also { it.dev = fake }.execute()
+        assertEquals("stop", r)
+        assertEquals(0, saved.size)
+    }
 }

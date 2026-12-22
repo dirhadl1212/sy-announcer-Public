@@ -30,6 +30,12 @@ class ScreenProvider : ContentProvider() {
                 val r = Contact.lookupBlocking(ctx, plate, extras?.getString("info").orEmpty(), needStrong = true)
                 return Bundle().apply { if (r != null && r.strong && r.phone.isNotEmpty()) putString("phone", r.phone) }
             }
+            // 입고 끝: 이 고객(차 이름 뒤4자리 + 전화번호)이 휴대폰 연락처에 없으면 저장 (있으면 그대로 둠)
+            "intakeDone" -> {
+                val plate = Plates.normalize(arg.orEmpty())
+                val phone = extras?.getString("phone").orEmpty().filter(Char::isDigit)
+                if (plate.isNotEmpty() && phone.isNotEmpty()) Contact.save(ctx, plate, phone, extras?.getString("info").orEmpty())
+            }
             "screen" -> {
                 val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
                 val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)
