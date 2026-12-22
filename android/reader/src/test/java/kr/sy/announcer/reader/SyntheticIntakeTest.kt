@@ -187,4 +187,76 @@ class SyntheticIntakeTest {
         assertEquals("ok", r)
         assertTrue(says.joinToString("\n"), says.last().contains("주행거리 54,321km 는 못 넣었습니다"))
     }
+
+    // 2026-12-22 사장님: 전화번호를 안 찍고 입고 → 연락처에 '차 이름+뒤4자리' 연락처가 있는데 카호스에 번호가 안 들어감.
+    // 이제 전화번호가 없으면 연락처에서 찾아(차 화면 글로 만든 이름이 맞을 때만) 그 번호로 고객 등록
+    @Test fun 전화번호_안찍음_연락처에서_찾아_고객등록() {
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2, "12가3456")
+            .rule(2, "click", "등록하기", 3)
+            .rule(3, "click", "고객 등록", 4)
+            .rule(4, "settext", "입력칸(고객 검색)", 5)
+            .rule(5, "click", "신규 고객 추가", 6)
+            .rule(6, "click", "등록", 7)
+            .rule(7, "click", "입고완료", 9)
+            .rule(9, "click", "입고완료하기", 10)
+        val says = ArrayList<String>(); val asked = ArrayList<String>(); val dumps = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "", "", "x.Main", null, false, report = { says.add(it) }, dump = { a, j -> dumps.add("$a:$j") },
+            contacts = { p, snip -> CarName.contactName(snip, p).also { asked.add(it.orEmpty()) }.let { if (it == "쏘렌토3456") "01012345678" else "" } })
+            .also { it.dev = fake }.execute()
+        val log = "기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n")
+        assertEquals(log, "ok", r)
+        assertEquals(log, listOf("쏘렌토3456"), asked)
+        assertTrue(log, fake.log.any { it.contains("← '쏘렌토3456'") })
+        assertTrue(log, fake.log.any { it.contains("← '01012345678'") })
+        assertTrue(log, says.any { it.contains("연락처에서 찾은 번호 010-1234-5678") })
+        assertEquals(10, fake.current)
+        // 기록을 재생해도 같은 번호로 똑같이 끝나야 함
+        val j = org.json.JSONObject(dumps[0].substringAfter(':'))
+        assertEquals("01012345678", j.getJSONObject("input").getString("contactPhone"))
+    }
+
+    @Test fun 전화번호_안찍음_연락처에도_없으면_고객등록_건너뜀() {
+        val fake = FakeCarhos(newCarScreens())
+            .rule(0, "click", "차량번호 검색", 1)
+            .rule(1, "settext", "입력칸(차량번호 또는 전화번호)", 2, "12가3456")
+            .rule(2, "click", "등록하기", 3)
+            .rule(3, "click", "입고완료", 9)
+            .rule(9, "click", "입고완료하기", 10)
+        val says = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "12가3456", "", "", "x.Main", null, false, report = { says.add(it) }, contacts = { _, _ -> "" })
+            .also { it.dev = fake }.execute()
+        val log = "기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n")
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.none { it.contains("고객 등록") && it.contains("click") })
+        assertTrue(log, says.any { it.contains("연락처에도 없어 고객 등록은 건너뜀") })
+    }
+
+    // '정보 수정'(이미 열린 차)도 전화번호 없이 누르면 연락처에서 찾아 넣음
+    @Test fun 정보수정_전화번호없이_연락처에서_찾아_넣음() {
+        val screens = listOf(
+            /*0*/ screen("그 차 화면") { button("입고완료"); text("06다0765"); text("쉐보레 스파크"); text("차량 정보"); text("고객 정보"); text("미등록"); button("고객 등록") },
+            /*1*/ screen("고객 목록") { edit(hint = "고객 검색"); button("신규 고객 추가"); text("이름 / 거래처명") },
+            /*2*/ screen("전화번호 검색") { edit(value = "01056886672"); text("전체 고객 872명"); button("\"01056886672\" 신규 등록"); text("이름 / 거래처명") },
+            /*3*/ screen("뒤4자리 검색") { edit(value = "0765"); text("전체 고객 872명"); button("\"0765\" 신규 등록"); text("이름 / 거래처명") },
+            /*4*/ screen("새 고객") { text("이름 / 거래처명"); edit(value = "0765"); text("전화번호"); edit(hint = "전화번호 입력"); text("이메일"); edit(hint = "이메일 주소 입력"); button("등록") },
+            /*5*/ screen("그 차 화면(고객 연결됨)") { button("입고완료"); text("06다0765"); text("쉐보레 스파크"); text("차량 정보"); text("고객 정보"); text("전화번호"); text("010-5688-6672") },
+        )
+        val fake = FakeCarhos(screens)
+            .rule(0, "click", "고객 등록", 1)
+            .rule(1, "settext", "*", 2, "01056886672")
+            .rule(2, "settext", "*", 3, "0765")
+            .rule(3, "click", "\"0765\" 신규 등록", 4)
+            .rule(4, "click", "등록", 5)
+        val says = ArrayList<String>()
+        val r = Intake(svc, fake.pkg, "06다0765", "", "", "x.Main", null, true, report = { says.add(it) }, dump = { _, _ -> },
+            contacts = { p, snip -> if (CarName.contactName(snip, p) == "스파크0765") "010-5688-6672" else "" })
+            .also { it.dev = fake }.execute()
+        val log = "기록:\n" + fake.log.joinToString("\n") + "\n" + says.joinToString("\n")
+        assertEquals(log, "ok", r)
+        assertTrue(log, fake.log.any { it.contains("← '스파크0765'") })
+        assertTrue(log, fake.log.any { it.contains("← '01056886672'") && it.contains("화면 4") })
+        assertEquals(log, 5, fake.current)
+    }
 }
