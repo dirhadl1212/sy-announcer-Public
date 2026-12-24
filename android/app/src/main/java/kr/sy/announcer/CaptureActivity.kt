@@ -370,24 +370,30 @@ class CaptureActivity : ComponentActivity() {
         val lines = t.textBlocks.flatMap { it.lines }
 
         // 번호판: 숫자 4자리가 있는 짧은 줄 = 번호판 자리 → 그 부분만 잘라 번호판 전용 인식기로 (수 ms)
-        if (first.plateDigits != null || first.partialPlate || first.plate != null || first.glued != null) {
+        // 아무것도 못 읽은 사진이라도 4자리 숫자가 있는 짧은 줄이 있으면 번호판일 수 있음
+        //  (2026-12-24 399주 1781: 번호판을 크게 찍었는데 OCR이 못 읽어 앞 차 정비 사진으로 들어감)
+        //  → 번호판 전용 인식기로 확인. 정비 사진을 번호판으로 잘못 보지 않게 더 높은 확신만 받음
+        val blind = ShotText.kind(first) == ShotText.Kind.NONE
+        val short4 = lines.filter { l -> l.text.length <= 14 && Regex("\\d{4}").containsMatchIn(l.text) }
+        if (first.plateDigits != null || first.partialPlate || first.plate != null || first.glued != null || (blind && short4.isNotEmpty())) {
             val back = first.plate?.takeLast(4) ?: first.plateDigits?.second ?: first.glued?.second
-            val line = lines.filter { l -> l.text.length <= 14 && Regex("\\d{4}").containsMatchIn(l.text) }
-                .firstOrNull { l -> back == null || l.text.contains(back) }
-            val box = line?.boundingBox
+            val cands = if (back == null && blind) short4.take(3).mapNotNull { it.boundingBox }
+                else listOfNotNull(short4.firstOrNull { l -> back == null || l.text.contains(back) }?.boundingBox)
+            val box = cands.firstOrNull()
             val plateNow = first.plate
+            val need = if (blind) 0.8f else 0.6f
             Thread {
                 // 자르는 범위에 따라 결과가 달라서 여러 번 해 보고 가장 확신하는 것 (한 번에 수 ms)
                 //  (옆 여백, 위 여백, 아래 여백) — 위를 크게 자른 건 두 줄 번호판(위에 '서울 41')용
                 val tries = listOf(Triple(0.03f, 0.1f, 0.1f), Triple(0.06f, 0.25f, 0.25f), Triple(0.03f, 0.6f, 0.1f), Triple(0.03f, 1.1f, 0.15f))
-                val best = if (box == null) null else tries.mapNotNull { (x, top, bot) ->
-                    val c = cropUp(file, box, padX = (box.width() * x).toInt(), padTop = (box.height() * top).toInt(),
-                        padBottom = (box.height() * bot).toInt(), maxScale = 1f) ?: return@mapNotNull null
+                val best = cands.flatMap { b -> tries.mapNotNull { (x, top, bot) ->
+                    val c = cropUp(file, b, padX = (b.width() * x).toInt(), padTop = (b.height() * top).toInt(),
+                        padBottom = (b.height() * bot).toInt(), maxScale = 1f) ?: return@mapNotNull null
                     val m = PlateModel.read(this, c) ?: return@mapNotNull null
                     ShotText.acceptModel(m.first, text)?.let { it to m.second }
-                }.maxByOrNull { it.second }?.takeIf { it.second >= 0.6f }
+                } }.maxByOrNull { it.second }?.takeIf { it.second >= need }
                 // 노란 번호판(택배 '대구 80배 5855'): 판 전체로 다시 읽은 결과가 우선
-                val yellow = if (box == null) null else yellowLook(file, box, text, plateNow)
+                val yellow = if (box == null || blind) null else yellowLook(file, box, text, plateNow)
                 val out = when {
                     yellow != null -> (if (plateNow != null) text.replace(Regex(Regex.escape(plateNow.takeLast(4))), "") else text).let { "$yellow\n$it" }
                     // OCR이 번호판을 다 읽었으면: 숫자가 같고 전용 인식기가 아주 확신할 때만 한글을 바로잡음

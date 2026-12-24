@@ -37,6 +37,22 @@ class ShotTextTest {
         assertEquals("12가3456", ShotText.read("12가 3456\nHYUNDAI", false, false).plate)
     }
 
+    @Test fun 번호판_양옆_나사를_글자로_읽어도_번호판() {
+        // 2026-12-24 실제: 399주 1781 번호판을 크게 찍었는데 앞 차(47보 0134) 정비 사진으로 들어감
+        for (t in listOf("o399주1781o", "0399주17810", "e 399주 1781 e", "·399주1781·", "KIA\no399주 1781o", "|399주1781|", "399주1781-")) {
+            val s = ShotText.read(t, carKnown = true, kmFilled = false)
+            assertEquals(t, "399주1781", s.plate); assertNull(t, s.km)
+        }
+        // 두 자리 앞번호(05가)는 앞 0을 나사로 보면 안 됨
+        assertEquals("05가1234", ShotText.read("05가1234", true, false).plate)
+        assertEquals("05가1234", ShotText.read("o05가1234o", true, false).plate)
+        // 나사 때문에 한글을 못 읽어도 다시 찍게 (정비 사진으로 안 들어감)
+        assertTrue(ShotText.read("o399추1781o", true, false).plateLike)
+        // 번호판 모양이 아닌 줄은 안 건드림
+        assertNull(ShotText.read("o3991781o", true, false).plate)
+        assertEquals("o399주1781o 부품", ShotText.unscrew("o399주1781o 부품"))
+    }
+
     @Test fun 반쪽_번호판은_다시_찍기() {
         assertTrue(ShotText.read("도 9324", false, false).partialPlate)
         assertTrue(ShotText.read("39도", false, false).partialPlate)

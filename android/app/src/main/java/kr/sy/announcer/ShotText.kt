@@ -36,7 +36,8 @@ object ShotText {
      * @param carKnown 이미 어느 차인지 앎 (번호판을 찍었거나 플로팅 창에 차가 있음)
      * @param kmFilled 주행거리 칸이 이미 채워짐
      */
-    fun read(text: String, carKnown: Boolean, kmFilled: Boolean): Shot {
+    fun read(text0: String, carKnown: Boolean, kmFilled: Boolean): Shot {
+        val text = unscrew(text0)
         val phone = findPhone(text)
         // 번호판 글자로 쓰이는 한글만 (전화번호·글자 섞인 것을 차번호로 잘못 읽지 않게)
         fun ok(p: String) = Plates.isPlate(p) && p.dropLast(4).lastOrNull()?.let { it in PLATE_HANGUL } == true &&
@@ -52,6 +53,22 @@ object ShotText {
         val glued = if (plate == null && phone == null && !partial && digitsOnly == null && km == null) gluedPlate(text) else null
         return Shot(plate, phone, km, kmSure = odo?.second ?: true, dashboard = km == null && plate == null && phone == null && DASH.containsMatchIn(text),
             partialPlate = partial, plateDigits = digitsOnly, glued = glued)
+    }
+
+    /** 번호판 양옆 나사·테두리를 글자로 읽은 것 (o, 0, e, ·, |  등) */
+    private const val SCREW = "oOeQ0°•·.,:;'`|\\-"
+    private val SCREWED = Regex("^[$SCREW]?(\\d{2,3}[가-힣]\\d{4})[$SCREW]?$")
+
+    /**
+     * 번호판만 크게 찍으면 양옆 나사를 글자로 읽음 (예: 'o399주1781o', '0399주17810')
+     * → 숫자가 늘어나 번호판을 못 찾고 정비 사진으로 들어가던 문제 (2026-12-24 399주 1781).
+     * 줄 전체가 '나사? + 번호판 + 나사?' 모양일 때만 나사 글자를 뺌.
+     */
+    fun unscrew(text: String): String = text.lines().joinToString("\n") { line ->
+        val t = line.replace(Regex("\\s+"), "")
+        val m = SCREWED.find(t) ?: return@joinToString line
+        val p = m.groupValues[1]
+        if (p == t || (p.length == 9 && p[0] == '0')) line else p
     }
 
     /** 영업용(노란) 번호판 한글: 바·사·아·자, 택배 '배' — 위에 지역명이 작게 있음 (예: 대구 80 / 배 5855) */
