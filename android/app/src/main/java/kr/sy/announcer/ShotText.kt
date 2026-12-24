@@ -248,8 +248,24 @@ object ShotText {
         cands.filter { it >= 1000 }.maxOrNull()?.let { return it.toString() to true }
         // 'ODO' 바로 옆 숫자 (km 를 m 로 읽거나 km 를 못 읽음, 2026-12-21 '59352m ODO') → 확인 필요(노란색)
         odoLabel(text)?.let { return it to false }
+        // 7세그먼트 숫자 사이가 벌어져 두 덩어리로 읽히고 km 가 m 로 읽힘 (2026-12-24 실제: 126676km → 'I266 75m')
+        //  → 'm'/'km' 바로 앞 숫자와 그 앞 덩어리를 붙여 5~7자리면 확인 필요(노란색)로 넣음
+        splitUnit(lines.map(::fixWords))?.let { return it to false }
         // km 앞 숫자가 없음: 'km' 표시가 없는 계기판(SM5 임프레션 등, 2026-12-19)이면 따로 떨어진 큰 숫자를 확인 필요로 넣음
         return bareOdo(text, cue = text0)?.let { it to false }
+    }
+
+    private val SPLIT_UNIT = Regex("(?<![0-9A-Za-z.:,/])(\\d{1,6}) (\\d{1,6})\\s*(?:km|m)(?![A-Za-z/])", RegexOption.IGNORE_CASE)
+
+    /** 'm'·'km' 앞에 두 덩어리로 끊겨 읽힌 주행거리 ('1266 75m' → 126675). 붙여서 5~7자리일 때만, 속도계 눈금·주행가능거리·TRIP 줄은 뺌 */
+    private fun splitUnit(lines: List<String>): String? {
+        val skip = Regex("(?i)가능|잔여|남은|DTE|RANGE|TRIP|구간")
+        return lines.filterNot { skip.containsMatchIn(it) }.flatMap { line ->
+            SPLIT_UNIT.findAll(line).mapNotNull { m ->
+                val v = m.groupValues[1] + m.groupValues[2]
+                if (v.length !in 5..7 || v.startsWith("0") || scaleJoin(m.groupValues[1] + " " + m.groupValues[2])) null else v.toLongOrNull()
+            }.toList()
+        }.filter { it in 10_000..2_000_000 }.maxOrNull()?.toString()
     }
 
     /** 띄어 읽힌 숫자가 속도계 눈금들이 붙은 것인지 ('120 140' → 120140 이 되면 안 됨): 모든 덩어리가 10의 배수이고 300 이하 */

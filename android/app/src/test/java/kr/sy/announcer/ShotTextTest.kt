@@ -412,4 +412,17 @@ class ShotTextTest {
         // 'm' 은 계기판 글자가 있을 때만 단위로 봄 (부품 사진 '5000m' 등)
         assertNull(ShotText.read("CABLE 5000m", true, false).km)
     }
+
+    @Test fun 일곱세그먼트_숫자가_두_덩어리로_끊기고_km가_m() {
+        // 2026-12-24 실제 사진(22도 0186, 빨간 계기판 126676km): 읽은 글자 'P 306 I266 75m' → 정비 사진으로 들어감
+        for (t in listOf("P 306 I266 75m", "P 306\nI266 75m", "P\n306\nI266 75m", "1266 75km", "P 306 12 6676m")) {
+            val s = ShotText.read(t, carKnown = true, kmFilled = false)
+            assertTrue("$t → ${s.km}", s.km == "126675" || s.km == "126676"); assertTrue(t, !s.kmSure)
+            assertEquals(t, ShotText.Kind.DASH, ShotText.kind(s))
+        }
+        // 속도계 눈금·구간거리·짧은 숫자·부품 표시는 아님
+        for (t in listOf("120 140m", "TRIP A 12 345m", "CABLE 5000m", "12 34m", "주행가능거리 1 234 km 5m")) assertNull(t, ShotText.read(t, true, false).km)
+        // 번호판이 보이면 주행거리 안 넣음 (기존 규칙)
+        assertNull(ShotText.read("22도 0186\nI266 75m", true, false).km)
+    }
 }
