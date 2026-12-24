@@ -410,7 +410,9 @@ class CaptureActivity : ComponentActivity() {
 
         // 주행거리: 그 줄만 크게 키워 한 번 더 읽음 (1↔4 같은 오인식 확인)
         //  (노란색=확인 필요 값도: 계기판 글꼴 6을 5로 읽는 등 — 2026-12-21 69362 를 59352 로)
-        val line = if (first.km != null) lines.firstOrNull { l -> l.text.filter(Char::isDigit).contains(first.km) } else null
+        // 숫자 모양 글자(I266 의 I)도 숫자로 보고 찾음
+        fun digitsOf(t: String) = t.map { c -> when (c) { 'I', 'l', '|', '!' -> '1'; 'O', 'o', 'D' -> '0'; else -> c } }.filter(Char::isDigit).joinToString("")
+        val line = if (first.km != null) lines.firstOrNull { l -> digitsOf(l.text).contains(first.km) } else null
         val box = line?.boundingBox
         val crop = box?.let { cropUp(file, it, padX = it.width() / 4 + 20, padTop = it.height() / 2 + 20, padBottom = it.height() / 2 + 20, maxScale = 4f) }
         if (crop == null) { done(text, null); return }
