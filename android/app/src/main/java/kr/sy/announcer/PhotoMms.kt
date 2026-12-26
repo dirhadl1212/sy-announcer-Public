@@ -86,12 +86,21 @@ object PhotoMms {
                 ?: screenPhone?.filter(Char::isDigit)?.takeIf { Phones.isPhone(it) }
                 ?: Contact.lookupBlocking(ctx, plate, "")?.phone?.takeIf { Phones.isPhone(it) }
                 ?: return say("${Plates.pretty(plate)} 고객 휴대폰 번호를 찾지 못했습니다. 카호스에서 이 차를 열어 두고 다시 누르세요.", false)
-            say("${Plates.pretty(plate)} 찍은 정비 사진 ${local.size}장 준비 중…", true)
-            val perPhoto = minOf(300_000, maxMessageSize(ctx) - 30_000)
+            say("${Plates.pretty(plate)} 찍은 ${LocalPhotos.describe(local)} 준비 중…", true)
+            val limit = maxMessageSize(ctx)
+            val perPhoto = minOf(300_000, limit - 30_000)
             mmsDir(ctx).listFiles()?.forEach { it.delete() }
-            val jpgs = local.mapNotNull { f -> try { shrink(f.readBytes(), perPhoto) } catch (_: Exception) { null } }
-            if (jpgs.isEmpty()) return say("찍은 사진을 읽지 못했습니다.", false)
-            return sendJpgs(ctx, plate, plate, phone, jpgs, local)
+            val media = local.mapNotNull { f ->
+                try {
+                    if (LocalPhotos.isVideo(f)) {
+                        // 영상은 찍을 때 문자 한 통 크기 안으로 찍음 (줄이지 않고 그대로)
+                        f.readBytes().takeIf { it.size <= limit - 25_000 }?.let { Media("video/mp4", "mp4", it) }
+                    } else shrink(f.readBytes(), perPhoto)?.let { Media("image/jpeg", "jpg", it) }
+                } catch (_: Exception) { null }
+            }
+            if (media.isEmpty()) return say("찍은 사진·영상을 읽지 못했습니다.", false)
+            if (media.size < local.size) say("${local.size - media.size}개는 문자로 보내기엔 너무 커서 뺐습니다.", true)
+            return sendMedia(ctx, plate, plate, phone, media, local)
         }
         // 태블릿이 PC에서 목록을 못 받아 온 이유가 있으면 그대로 보여 줌
         try {
@@ -119,19 +128,29 @@ object PhotoMms {
             jpgs.add(shrink(raw, perPhoto) ?: continue)
         }
         if (jpgs.isEmpty()) return say("정비 사진을 받지 못했습니다. 인터넷 연결을 확인하세요.", false)
-        sendJpgs(ctx, plate, order.plate.ifBlank { plate }, phone, jpgs, emptyList())
+        sendMedia(ctx, plate, order.plate.ifBlank { plate }, phone, jpgs.map { Media("image/jpeg", "jpg", it) }, emptyList())
     }
 
-    private fun sendJpgs(ctx: Context, plate: String, shownPlate: String, phone: String, jpgs: List<ByteArray>, local: List<File>) {
+    /** 문자에 붙일 사진 하나 또는 영상 하나 */
+    private class Media(val type: String, val ext: String, val data: ByteArray) {
+        val video get() = type.startsWith("video")
+    }
+
+    private fun what(media: List<Media>): String {
+        val v = media.count { it.video }; val p = media.size - v
+        return listOfNotNull(if (p > 0) "사진 ${p}장" else null, if (v > 0) "영상 ${v}개" else null).joinToString("·")
+    }
+
+    private fun sendMedia(ctx: Context, plate: String, shownPlate: String, phone: String, jpgs: List<Media>, local: List<File>) {
         val limit = maxMessageSize(ctx)
         val dir = mmsDir(ctx)
         // 문자 한 통에 들어가는 만큼씩 나눠 보냄 (첫 통에만 문구)
         val text = Prefs(ctx).photoTemplate.replace("{차번호}", Plates.pretty(shownPlate)).trim()
-        val groups = ArrayList<List<ByteArray>>()
-        var cur = ArrayList<ByteArray>(); var size = text.length * 3
+        val groups = ArrayList<List<Media>>()
+        var cur = ArrayList<Media>(); var size = text.length * 3
         for (j in jpgs) {
-            if (cur.isNotEmpty() && size + j.size + 2000 > limit - 20_000) { groups.add(cur); cur = ArrayList(); size = 0 }
-            cur.add(j); size += j.size + 200
+            if (cur.isNotEmpty() && size + j.data.size + 2000 > limit - 20_000) { groups.add(cur); cur = ArrayList(); size = 0 }
+            cur.add(j); size += j.data.size + 200
         }
         if (cur.isNotEmpty()) groups.add(cur)
 
@@ -142,18 +161,19 @@ object PhotoMms {
             val parts = ArrayList<MmsPdu.Part>()
             if (gi == 0 && text.isNotEmpty()) parts.add(MmsPdu.Part("text/plain", "text.txt", text.toByteArray(Charsets.UTF_8)))
             g.forEachIndexed { ii, b ->
-                val name = "photo${gi + 1}_${ii + 1}.jpg"
-                parts.add(MmsPdu.Part("image/jpeg", name, b))
-                val f = File(dir, name).apply { writeBytes(b) }
+                val name = "${if (b.video) "video" else "photo"}${gi + 1}_${ii + 1}.${b.ext}"
+                parts.add(MmsPdu.Part(b.type, name, b.data))
+                val f = File(dir, name).apply { writeBytes(b.data) }
                 allImages.add(uriOf(ctx, f))
             }
             groupParts.add(parts)
         }
         val fb = Fallback(plate, phone, text, allImages, stamp, groupParts,
-            IntArray(groupParts.size), BooleanArray(groupParts.size), local = local)
+            IntArray(groupParts.size), BooleanArray(groupParts.size), local = local, what = what(jpgs),
+            hasVideo = jpgs.any { it.video })
         lastFallback = fb
         finished = false
-        say("${Plates.pretty(plate)} 정비 사진 ${jpgs.size}장 문자 보내는 중… (${Phones.pretty(phone)})", false)
+        say("${Plates.pretty(plate)} 정비 ${fb.what} 문자 보내는 중… (${Phones.pretty(phone)})", false)
         // 1차: 휴대폰 기본 문자 앱과 같은 형식(사진+배치 정보)으로
         for (gi in groupParts.indices) sendGroup(ctx, fb, gi)
         watch(ctx, fb)
@@ -210,7 +230,9 @@ object PhotoMms {
         val plate: String, val phone: String, val text: String, val images: List<Uri>, val stamp: Long,
         val groupParts: List<List<MmsPdu.Part>>, val attempt: IntArray, val sent: BooleanArray,
         val accepted: BooleanArray = BooleanArray(groupParts.size),
-        val local: List<File> = emptyList()
+        val local: List<File> = emptyList(),
+        val what: String = "사진 ${images.size}장",
+        val hasVideo: Boolean = false
     )
     @Volatile private var lastFallback: Fallback? = null
     @Volatile private var finished = false
@@ -232,7 +254,7 @@ object PhotoMms {
             if (fb.sent.all { it }) {
                 finished = true
                 val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-                say("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, 사진 ${fb.images.size}장)", false)
+                say("$t  ${Plates.pretty(fb.plate)} 정비 사진 문자 보냄 (${Phones.pretty(fb.phone)}, ${fb.what})", false)
                 fb.local.forEach { it.delete() } // 보낸 사진은 비움 (다음에 또 안 나가게)
             }
             return
@@ -251,7 +273,7 @@ object PhotoMms {
     /** 사진·번호·문구가 채워진 문자 화면 (알림으로) */
     private fun openComposer(ctx: Context, fb: Fallback) {
         val i = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/jpeg"
+            type = if (fb.hasVideo) "*/*" else "image/jpeg"
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(fb.images))
             putExtra("address", fb.phone)
             putExtra("sms_body", fb.text)
@@ -264,7 +286,7 @@ object PhotoMms {
         val pi = PendingIntent.getActivity(ctx, 9, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(9, Notification.Builder(ctx, CH)
             .setSmallIcon(android.R.drawable.ic_menu_gallery)
-            .setContentTitle("${Plates.pretty(fb.plate)} 정비 사진 ${fb.images.size}장")
+            .setContentTitle("${Plates.pretty(fb.plate)} 정비 ${fb.what}")
             .setContentText("눌러서 ${Phones.pretty(fb.phone)} 에게 보내기")
             .setContentIntent(pi).setAutoCancel(true).build())
     }
@@ -273,7 +295,8 @@ object PhotoMms {
 
     // ───────── 사진 받기·줄이기 ─────────
 
-    private fun maxMessageSize(ctx: Context): Int = try {
+    /** 문자 한 통 최대 크기 (통신사 설정) — 영상은 이 안에 들어가게 찍음 */
+    fun maxMessageSize(ctx: Context): Int = try {
         @Suppress("DEPRECATION")
         val sm = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
         val v = sm.carrierConfigValues.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 1_000_000)
@@ -345,6 +368,7 @@ object MmsPdu {
         sb.append("</layout></head><body>")
         for (p in parts) {
             if (p.contentType == "text/plain") sb.append("<par dur=\"5000ms\"><text src=\"${p.name}\" region=\"Text\"/></par>")
+            else if (p.contentType.startsWith("video")) sb.append("<par><video src=\"${p.name}\" region=\"Image\"/></par>")
             else sb.append("<par dur=\"5000ms\"><img src=\"${p.name}\" region=\"Image\"/></par>")
         }
         sb.append("</body></smil>")
