@@ -39,7 +39,10 @@ class ScreenProvider : ContentProvider() {
             "screen" -> {
                 val texts = extras?.getStringArrayList("texts") ?: arrayListOf()
                 val sel = extras?.getBooleanArray("sel") ?: BooleanArray(texts.size)
-                ps.onScreen(arg.orEmpty(), texts, sel)
+                val box = extras?.getIntArray("specBox")?.takeIf { it.size >= 4 }
+                val specLabels = extras?.getStringArrayList("specLabels")
+                val specLabelBounds = extras?.getIntArray("specLabelBounds")
+                ps.onScreen(arg.orEmpty(), texts, sel, box, specLabels, specLabelBounds)
             }
         }
         return Bundle()
