@@ -22,6 +22,14 @@ object LocalPhotos {
 
     fun count(ctx: Context, plate: String) = list(ctx, plate).size
 
+    /** 이름으로 찾기 (그 차의 보관 사진 중에서만 — 다른 파일은 절대 안 내줌) */
+    fun find(ctx: Context, plate: String, name: String): File? = list(ctx, plate).firstOrNull { it.name == name }
+
+    /** 휴대폰이 받아 간 사진만 지움 (그사이 새로 찍은 사진은 남김) */
+    fun remove(ctx: Context, plate: String, names: Collection<String>) {
+        list(ctx, plate).filter { it.name in names }.forEach { it.delete() }
+    }
+
     fun deleteLast(ctx: Context, plate: String): Boolean = list(ctx, plate).lastOrNull()?.delete() == true
 
     /** 문자로 보낸 사진은 지움 (다음에 또 안 나가게) */
