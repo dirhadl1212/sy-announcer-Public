@@ -149,6 +149,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     init {
         root.addView(header, LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(body)
+        // 창은 처음 뜰 때 항상 최소화(제목줄만) — 펼치려면 제목줄/+ 누름
+        prefs.overlayMin = true
         applyMin()
 
         doneBtn.setOnClickListener { svc.announce("done") }

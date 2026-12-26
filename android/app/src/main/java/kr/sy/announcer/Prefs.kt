@@ -63,7 +63,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putInt("oy", v).apply()
 
     var overlayMin: Boolean
-        get() = sp.getBoolean("omin", false)
+        get() = sp.getBoolean("omin", true)
         set(v) = sp.edit().putBoolean("omin", v).apply()
 
     /** 방송을 이 기기 스피커로 낼지(false), 다른 기기(태블릿)로 보낼지(true) */
