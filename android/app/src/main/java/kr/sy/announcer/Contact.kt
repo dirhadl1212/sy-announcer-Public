@@ -16,6 +16,16 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+/** 입고에 사용할 번호는 현재 유효한 확정 결과이거나 새로 받은 응답이어야 한다. */
+internal object ContactReadiness {
+    fun available(local: Boolean, helperReady: Boolean, contactsAllowed: Boolean,
+                  phoneOnline: Boolean, relay: Boolean): Boolean =
+        if (local) helperReady && contactsAllowed else phoneOnline || relay
+
+    fun reusable(result: Contact.Found?, needStrong: Boolean): Boolean =
+        result != null && !result.stale && result.phone.isNotEmpty() && (!needStrong || result.strong)
+}
+
 /**
  * 고객 전화 걸기 / 완료 문자 보내기. 전화·문자는 항상 사장님 휴대폰에서 나감.
  *
@@ -181,13 +191,27 @@ object Contact {
         }
     }
 
-    /** PC가 물어봄: 이미 찾았으면 바로, 아니면 휴대폰에 물어보고 최대 10초 기다림 */
+    /** 실제 조회 경로를 확인한다. 연락처 권한은 이 앱이 아닌 도우미에 부여된다. */
+    private fun intakeLookupAvailable(ctx: Context): Boolean {
+        val local = dialsHere(ctx)
+        val ready = local && helperInstalled(ctx) && !helperOutdated(ctx)
+        val allowed = ready && runCatching {
+            ctx.packageManager.checkPermission(android.Manifest.permission.READ_CONTACTS, HELPER_PKG) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val p = Prefs(ctx)
+        val relay = !local && p.forward && p.forwardHost.isNotBlank() && !isSelf(p.forwardHost)
+        return ContactReadiness.available(local, ready, allowed, phoneOnline(), relay)
+    }
+
+    /** 입고·PC 조회. 입고에서 응답할 기기나 권한이 없으면 대기하지 않는다. */
     fun lookupBlocking(ctx: Context, plate: String, info: String, needStrong: Boolean = false): Found? {
         val old = found[plate]
         // PC 화면에는 차 이름이 잘 보이므로, 전에 '못 찾음'이었으면 PC 글로 다시 찾아봄
         // (카호스 입고는 확실한 번호만 쓰므로, 전에 뒤 4자리로만 맞았으면 지금 차 화면 글로 다시 찾아봄)
-        if (old != null && !old.stale && old.phone.isNotEmpty() && (old.strong || !needStrong)) return old
-        if (old != null && (old.phone.isEmpty() || needStrong)) found.remove(plate)
+        if (ContactReadiness.reusable(old, needStrong)) return old
+        if (old != null && (old.phone.isEmpty() || needStrong)) found.remove(plate, old)
+        if (needStrong && !intakeLookupAvailable(ctx)) return null
         asked.remove(plate)
         lookup(ctx, plate, info)
         val until = System.currentTimeMillis() + 10_000L
@@ -195,7 +219,7 @@ object Contact {
             found[plate]?.let { if (it !== old) return it }
             Thread.sleep(250)
         }
-        if (old != null) return old
+        if (!needStrong && old != null && !old.stale) return old
         asked.remove(plate) // 못 받았으면 다음에 다시 물어볼 수 있게
         return null
     }

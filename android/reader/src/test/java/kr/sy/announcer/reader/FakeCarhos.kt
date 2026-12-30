@@ -13,7 +13,7 @@ import org.robolectric.Shadows.shadowOf
  * 규칙에 없는 누르기는 아무 일도 일어나지 않음 → 자동화가 기다리다 '멈춤' → 테스트 실패로 드러남.
  * 시간은 가짜 시계 (기다리기가 실제로 걸리지 않음).
  */
-class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg: String = "com.carhos.app") : Device {
+class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg: String = CARHOS_PACKAGE) : Device {
 
     /** from 화면(null=어느 화면이든)에서 act 동작을 on 칸에 하면 to 화면으로. text 가 있으면 넣은 글이 그것과 같을 때만 */
     data class Rule(val from: Int?, val act: String, val on: String, val to: Int, val text: String? = null, val once: Boolean = false)
@@ -23,7 +23,6 @@ class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg:
     /** 일어난 일 (실패하면 이걸 보면 어디서 막혔는지 앎) */
     val log = ArrayList<String>()
     var current = start; private set
-    private val history = ArrayList<Int>()
     private var tree: AccessibilityNodeInfo? = null
     private var clock = 1_000_000L
     private var clipboard = ""
@@ -39,20 +38,9 @@ class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg:
     override fun now() = clock
     override fun sleep(ms: Long) { clock += ms }
     override fun clip(text: String) { clipboard = text }
-    override fun launch(pkg: String, launcher: String?): Boolean { event("launch", "", null, null); return true }
-    override fun back() {
-        if (!event("back", "", null, null) && history.isNotEmpty()) go(history.removeAt(history.size - 1), push = false)
-    }
-    override fun tap(x: Float, y: Float, ms: Long) {
-        val hit = deepestAt(tree ?: return, x.toInt(), y.toInt())
-        log.add("손가락 톡 ($x,$y) → ${hit?.let { Snap.label(it) }}")
-        if (hit != null) onAction(hit, AccessibilityNodeInfo.ACTION_CLICK, null)
-    }
-
     // ── 동작 처리 ──
-    private fun go(to: Int, push: Boolean = true) {
+    private fun go(to: Int) {
         if (to == current) return
-        if (push) history.add(current)
         current = to; tree = null
         log.add("  → 화면 $to ${title(to)}")
     }
@@ -117,13 +105,6 @@ class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg:
         return n
     }
 
-    private fun deepestAt(n: AccessibilityNodeInfo, x: Int, y: Int): AccessibilityNodeInfo? {
-        val b = Rect(); n.getBoundsInScreen(b)
-        if (!b.contains(x, y)) return null
-        for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { c -> deepestAt(c, x, y)?.let { return it } }
-        return n
-    }
-
     companion object {
         /** 기록 파일(입고 기록)에서 가짜 카호스 만들기: 기록된 순서대로 '이 화면에서 이걸 하면 다음 화면' 규칙 */
         fun fromTrace(trace: JSONObject): FakeCarhos {
@@ -131,7 +112,7 @@ class FakeCarhos(private val screens: List<JSONObject>, start: Int = 0, val pkg:
             val screens = (0 until sc.length()).map { sc.getJSONObject(it) }
             val steps = trace.getJSONArray("steps")
             val firstScreen = if (steps.length() > 0) steps.getJSONObject(0).optInt("screen", 0) else 0
-            val fake = FakeCarhos(screens, firstScreen.coerceAtLeast(0), trace.optJSONObject("input")?.optString("pkg")?.ifEmpty { null } ?: "com.carhos.app")
+            val fake = FakeCarhos(screens, firstScreen.coerceAtLeast(0), trace.optJSONObject("input")?.optString("pkg")?.ifEmpty { null } ?: CARHOS_PACKAGE)
             for (i in 0 until steps.length()) {
                 val s = steps.getJSONObject(i)
                 val act = s.getString("act")

@@ -19,6 +19,8 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class ReaderService : AccessibilityService() {
     companion object {
+        private val reservations = IntakeReservations()
+        private const val MANAGER = "kr.sy.announcer"
         private val SCREEN = Uri.parse("content://kr.sy.announcer.screen")
         private val IGNORE = setOf("com.android.systemui", "com.samsung.android.honeyboard", "com.google.android.inputmethod.latin")
     }
@@ -33,8 +35,12 @@ class ReaderService : AccessibilityService() {
         override fun onReceive(c: Context, i: Intent) {
             val pkg = i.getStringExtra("pkg").orEmpty()
             val plate = i.getStringExtra("plate").orEmpty()
-            if (pkg.isEmpty() || (plate.isEmpty() && i.getStringExtra("phone").isNullOrEmpty() && i.getStringExtra("fallback").isNullOrEmpty())) return
+            if (pkg != CARHOS_PACKAGE || (plate.isBlank() && i.getStringExtra("phone").isNullOrBlank())) {
+                tell("intake", "카호스 입고 멈춤: 등록 전 중단 · 공식 카호스와 입력 정보를 확인해 주세요.", null)
+                return
+            }
             Intake(this@ReaderService, pkg, plate, i.getStringExtra("phone").orEmpty(), i.getStringExtra("km").orEmpty(), i.getStringExtra("launcher"), i.getStringExtra("fallback"), i.getBooleanExtra("update", false),
+                reservations = reservations,
                 report = { msg -> tell("intake", msg, null) },
                 dump = { result, json ->
                     // 멈추면 항상, 잘 끝났으면 '화면 기록 모드'일 때만 남김
@@ -78,7 +84,7 @@ class ReaderService : AccessibilityService() {
         if (!recording()) return
         val want = prefs().getString("recPkg", "").orEmpty()
         if (want.isNotEmpty() && pkg != want) return
-        if (want.isEmpty() && !pkg.contains("carhos", true)) return
+        if (pkg != CARHOS_PACKAGE) return
         if (seen.size > 400) return
         val sig = try { Snap.sig(root, digitsOff = true) } catch (_: Exception) { return }
         if (!seen.add(sig)) return
@@ -106,6 +112,8 @@ class ReaderService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
         if (pkg == packageName) return
+        // 플로팅 창 자체의 갱신으로 차량을 지우지 않는다.
+        if (pkg == MANAGER && event?.className?.toString().orEmpty() !in setOf("$MANAGER.MainActivity", "$MANAGER.CaptureActivity")) return
         if (pending) return
         pending = true
         handler.postDelayed({ pending = false; dump() }, 300)
@@ -124,6 +132,12 @@ class ReaderService : AccessibilityService() {
         val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg in IGNORE) return
+        if (pkg != CARHOS_PACKAGE) {
+            // 카메라 전환과 다른 앱 전환만 구별하고 타 앱의 화면 내용은 읽지 않는다.
+            lastSig = 0
+            tell("screen", if (pkg == MANAGER) MANAGER else "other", Bundle())
+            return
+        }
         if (!Intake.running) try { record(root, pkg) } catch (_: Exception) {}
         val texts = ArrayList<String>()
         val sel = ArrayList<Boolean>()
@@ -141,7 +155,7 @@ class ReaderService : AccessibilityService() {
 
     private fun walk(n: AccessibilityNodeInfo, inSel: Boolean, texts: MutableList<String>, sel: MutableList<Boolean>, count: IntArray, depth: Int) {
         if (count[0]++ > 4000 || depth > 80) return
-        if (!n.isVisibleToUser) return
+        if (n.packageName?.toString() != CARHOS_PACKAGE || !n.isVisibleToUser || n.isPassword) return
         val s = inSel || n.isSelected || n.isChecked
         for (t in listOfNotNull(n.text, n.contentDescription)) {
             if (t.isNotEmpty() && texts.size < 6000) { texts.add(t.toString().take(4000)); sel.add(s) }

@@ -14,12 +14,13 @@ class ScreenBuilder(private val name: String) {
     }
     fun text(t: String) = add(JSONObject().put("c", "TextView").put("t", t))
     fun button(t: String) = add(JSONObject().put("c", "Button").put("t", t).put("f", "k"))
+    fun icon(desc: String) = add(JSONObject().put("c", "ImageButton").put("d", desc).put("f", "k"))
     /** 글자가 비어 안내 글이 보이는 입력칸이면 hint 만, 글이 들어 있으면 value */
     fun edit(hint: String? = null, value: String? = null) = add(JSONObject().put("c", "EditText").apply {
         if (hint != null) put("h", hint)
         if (value != null) { put("t", value); put("f", "ek") } else { if (hint != null) put("t", hint); put("f", "ekH") }
     })
-    fun build(): JSONObject = JSONObject().put("name", name).put("pkg", "com.carhos.app").put("root",
+    fun build(): JSONObject = JSONObject().put("name", name).put("pkg", CARHOS_PACKAGE).put("root",
         JSONObject().put("c", "FrameLayout").put("b", JSONArray().put(0).put(0).put(1080).put(2400))
             .put("n", JSONArray().put(JSONObject().put("c", "ScrollView").put("f", "s")
                 .put("b", JSONArray().put(0).put(0).put(1080).put(2400)).put("n", kids))))

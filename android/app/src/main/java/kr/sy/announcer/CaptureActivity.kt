@@ -59,8 +59,12 @@ class CaptureActivity : ComponentActivity() {
         fun openIntent(ctx: Context) = Intent(ctx, CaptureActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-        fun open(ctx: Context) {
-            ctx.startActivity(openIntent(ctx))
+        private const val FROM_CARHOS = "kr.sy.announcer.camera.FROM_CARHOS"
+
+        fun open(ctx: Context, fromCarhos: Boolean = false) {
+            val intent = openIntent(ctx).putExtra(FROM_CARHOS, fromCarhos)
+            if (fromCarhos) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            ctx.startActivity(intent)
         }
     }
 
@@ -640,11 +644,12 @@ class CaptureActivity : ComponentActivity() {
         if (typed.isEmpty() && phone.isEmpty() && floating == null) return toast("번호판을 찍거나 위 차번호 칸에 직접 넣어 주세요")
         // 찍은 차번호가 없거나 플로팅 창의 차와 같으면: 새 입고가 아니라 그 차 빈칸 채우기
         val update = floating != null && (typed.isEmpty() || typed == floating)
-        // 번호판 없이 '정보 수정': 맡아 둔 정비 사진은 플로팅 차 것
-        if (update) flushPending(floating)
+        val fromCarhos = intent.getBooleanExtra(FROM_CARHOS, false)
         val err = Intakes.start(this, if (update) floating!! else typed, phone, km, floating, update,
-            asTyped = Triple(plateEdit.text.toString(), phoneEdit.text.toString(), kmEdit.text.toString()))
+            asTyped = Triple(plateEdit.text.toString(), phoneEdit.text.toString(), kmEdit.text.toString()),
+            fromCarhos = fromCarhos)
         if (err != null) { hintView.text = err; return }
+        if (update) flushPending(floating)
         started = true
         toast(when {
             update -> "${Plates.pretty(floating)} 카호스에 전화번호·주행거리를 채웁니다."
@@ -653,6 +658,10 @@ class CaptureActivity : ComponentActivity() {
             else -> "${Plates.pretty(floating)} (플로팅 창의 차) 카호스 입고 등록을 시작합니다."
         })
         finish()
+        if (fromCarhos) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     // ───────── 정비 사진 보내기 ─────────

@@ -22,7 +22,7 @@ import java.util.zip.GZIPOutputStream
 object Snap {
     fun node(n: AccessibilityNodeInfo, depth: Int = 0, count: IntArray = intArrayOf(0)): JSONObject? {
         if (count[0]++ > 3000 || depth > 80) return null
-        if (!n.isVisibleToUser) return null
+        if (n.packageName?.toString() != CARHOS_PACKAGE || !n.isVisibleToUser || n.isPassword) return null
         val o = JSONObject()
         n.className?.toString()?.substringAfterLast('.')?.let { o.put("c", it) }
         n.viewIdResourceName?.let { o.put("id", it.substringAfter(":id/")) }
@@ -56,7 +56,7 @@ object Snap {
     fun sig(r: AccessibilityNodeInfo, digitsOff: Boolean = false): Int {
         val sb = StringBuilder()
         fun walk(n: AccessibilityNodeInfo, d: Int) {
-            if (sb.length > 200_000 || d > 80 || !n.isVisibleToUser) return
+            if (sb.length > 200_000 || d > 80 || n.packageName?.toString() != CARHOS_PACKAGE || !n.isVisibleToUser || n.isPassword) return
             sb.append(d).append(n.className).append('|')
             if (digitsOff) {
                 // 숫자·차번호·이름처럼 차마다 바뀌는 글은 빼고, 버튼·칸 이름 같은 짧은 한글만 남김

@@ -186,7 +186,7 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         callBtn.setOnClickListener { svc.callCustomer() }
         smsBtn.setOnClickListener { svc.smsCustomer() }
         photoBtn.setOnClickListener { svc.photoCustomer() }
-        camBtn.setOnClickListener { CaptureActivity.open(svc) }
+        camBtn.setOnClickListener { CaptureActivity.open(svc, fromCarhos = true) }
         // 휴대폰: [📸 카메라][📷 사진 문자] 한 줄, 태블릿: 사진 문자만
         photoRow.removeAllViews()
         if (Contact.isPhone(svc)) {
