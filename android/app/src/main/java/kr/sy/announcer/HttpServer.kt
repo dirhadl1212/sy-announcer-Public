@@ -190,6 +190,23 @@ class HttpServer(private val ctx: Context, private val port: Int) {
                         json.optJSONArray("orders")?.let { PhotoCache.put(it) }
                         respond(sock, 200, JSONObject().put("ok", true))
                     }
+                    "/shot" -> {
+                        // 휴대폰이 태블릿에서 찍은 정비 사진을 받아 감 (그 차 보관 사진만)
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val plate = Plates.normalize(param("plate"))
+                        val f = (if (Plates.isPlate(plate)) LocalPhotos.find(ctx, plate, param("name")) else null)
+                            ?: return respond(sock, 404, JSONObject().put("ok", false))
+                        respondFile(sock, f)
+                    }
+                    "/shotsdone" -> {
+                        // 휴대폰이 받아 간 사진은 태블릿에서 지움
+                        if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
+                        val plate = Plates.normalize(param("plate"))
+                        val arr = json.optJSONArray("names")
+                        if (Plates.isPlate(plate) && arr != null)
+                            LocalPhotos.remove(ctx, plate, (0 until arr.length()).map { arr.optString(it) }.toSet())
+                        respond(sock, 200, JSONObject().put("ok", true))
+                    }
                     "/stop" -> {
                         if (!codeOk) return respond(sock, 403, JSONObject().put("ok", false).put("error", "code"))
                         Announcer.get(ctx).stop()
@@ -232,6 +249,14 @@ class HttpServer(private val ctx: Context, private val port: Int) {
             val v = it.substringAfter('=')
             URLDecoder.decode(k, "UTF-8") to URLDecoder.decode(v, "UTF-8")
         }
+
+    private fun respondFile(sock: Socket, f: java.io.File) {
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ${f.length()}\r\nConnection: close\r\n\r\n"
+        val out = sock.getOutputStream()
+        out.write(head.toByteArray(Charsets.UTF_8))
+        f.inputStream().use { it.copyTo(out) }
+        out.flush()
+    }
 
     private fun respond(sock: Socket, code: Int, json: JSONObject?) {
         val body = (json?.toString() ?: "").toByteArray(Charsets.UTF_8)
