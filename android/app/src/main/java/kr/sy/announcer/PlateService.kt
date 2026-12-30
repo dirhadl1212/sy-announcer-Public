@@ -5,6 +5,32 @@ import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
 
+/** 차량 인식 결과와 관계없이 전달받은 앱 이름으로만 노출 여부를 결정한다. */
+internal object CarhosVisibility {
+    const val PACKAGE = "xyz.datium.hos"
+    enum class Action { ENTER, REFRESH, HIDE, CAMERA, IGNORE }
+
+    fun isCarhos(pkg: String, verified: String?) =
+        pkg.isNotBlank() && (pkg == PACKAGE || pkg == verified)
+
+    fun transition(previous: String, pkg: String, verified: String?, manager: String): Action = when {
+        pkg == "com.samsung.android.honeyboard" || pkg == "com.google.android.inputmethod.latin" -> Action.IGNORE
+        pkg == manager -> Action.CAMERA
+        !isCarhos(pkg, verified) -> Action.HIDE
+        previous == pkg -> Action.REFRESH
+        else -> Action.ENTER
+    }
+
+    /** 구버전에서 차번호만 보고 기억해 둔 앱은 신뢰하지 않는다. */
+    fun verifiedLegacy(pkg: String, label: String, remembered: String?): Boolean {
+        val name = label.trim()
+        val exact = name == "카호스" || name.equals("CARHOS", ignoreCase = true)
+        val branded = name.startsWith("카호스 ") || name.startsWith("카호스(")
+        val knownFamily = pkg.split('.').any { it.equals("carhos", true) || it.equals("hitchicar", true) }
+        return pkg.isNotBlank() && (exact || branded && (knownFamily || pkg == remembered))
+    }
+}
+
 /**
  * 카호스 앱 화면에서 차번호를 찾고 플로팅 창을 띄움.
  * 화면 글자는 따로 설치한 '성열카 차번호 인식' 앱(접근성)이 넘겨 줌 → ScreenProvider → onScreen().
@@ -19,7 +45,8 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
 
     companion object {
         @Volatile var connected = false
-        private val IGNORE = setOf("com.android.systemui", "com.samsung.android.honeyboard", "com.google.android.inputmethod.latin")
+        @Volatile var carhosVisible = false
+            private set
         const val READER_PKG = "kr.sy.announcer.reader"
         @Volatile private var inst: PlateService? = null
         fun get(ctx: Context): PlateService =
@@ -35,11 +62,10 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
     private var overlay: Overlay? = null
 
     private var auto = Detect(null, emptyList(), "none")
-    private var heldPlate: String? = null
     private var manualPlate: String? = null
     var lockUntil = 0L
 
-    val currentPlate: String? get() = manualPlate ?: auto.plate ?: heldPlate
+    val currentPlate: String? get() = manualPlate ?: auto.plate
     private var toks: List<Tok> = emptyList()
     private var phoneFor = HashMap<String, String>() // 차번호 → 마지막으로 확인된 전화번호
     private var screen = "" // 지금 화면 글 전체 (띄어쓰기는 한 칸으로) — 차 이름 찾기용
@@ -94,13 +120,13 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         prefs = Prefs(this)
         overlay = Overlay(this, prefs)
         AnnounceService.start(this)
-        Contact.onFoundListener = { handler.post { render() } }
+        Contact.onFoundListener = { handler.post { if (carhosVisible) render() } }
     }
 
     /** 차번호 인식 앱이 켜짐/꺼짐을 알려 옴 */
     fun onReader(on: Boolean) = handler.post {
         connected = on
-        if (on) AccessKeeper.cancel(this) else overlay?.hide()
+        if (on) AccessKeeper.cancel(this) else leave("", keepVehicle = false)
     }
 
     /** 차번호 인식 앱이 넘겨 준 지금 화면 (글자들, 각 글자가 '선택된 칸' 안인지) */
@@ -110,7 +136,12 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         scan(pkg, texts, sel)
     }
 
+    fun onNewIntakeCompleted() {
+        handler.post { overlay?.collapse() }
+    }
+
     fun chooseManual(p: String) {
+        if (!carhosVisible || p !in auto.candidates) return
         manualPlate = p
         render()
     }
@@ -120,72 +151,80 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         render()
     }
 
-    /** 문자·전화·연락처·메신저 같은 앱 화면은 절대 읽지 않음 (남의 번호를 고객 번호로 착각하지 않게) */
-    private val NEVER_READ = listOf("messag", "mms", "dialer", "contacts", "incallui", "telecom", "kakao", "launcher", "gallery", "camera")
-
-    /** 휴대폰·태블릿에 설치된 카호스 앱 (이름에 '카호스'가 들어간 앱) */
+    /** 현재 공식 패키지가 있으면 우선하고, 아니면 설치된 카호스 앱만 인식한다. */
     val carhosPkg: String? by lazy {
-        try {
-            val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-            packageManager.queryIntentActivities(i, 0).firstOrNull { ri ->
-                val label = ri.loadLabel(packageManager).toString()
-                val pk = ri.activityInfo.packageName
-                label.contains("카호스") || pk.contains("carhos", true) || pk.contains("hitchicar", true)
-            }?.activityInfo?.packageName
-        } catch (_: Exception) { null }
+        runCatching {
+            if (packageManager.getLaunchIntentForPackage(CarhosVisibility.PACKAGE) != null)
+                return@runCatching CarhosVisibility.PACKAGE
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            val remembered = Prefs(this).targetPkg
+            val matches = packageManager.queryIntentActivities(intent, 0).mapNotNull { ri ->
+                val pkg = ri.activityInfo.packageName
+                if (pkg == packageName || pkg == READER_PKG) return@mapNotNull null
+                pkg.takeIf { CarhosVisibility.verifiedLegacy(it, ri.loadLabel(packageManager).toString(), remembered) }
+            }.distinct()
+            matches.firstOrNull { it == remembered } ?: matches.singleOrNull()
+        }.getOrNull()
     }
 
-    /** 이 화면이 카호스인지 (카호스 앱을 못 찾았으면 문자·전화 같은 앱만 아니면 됨) */
-    private fun isCarhos(pkg: String): Boolean {
-        carhosPkg?.let { return pkg == it }
-        return NEVER_READ.none { pkg.contains(it, true) }
-    }
-
+    private fun isCarhos(pkg: String) = pkg == CarhosVisibility.PACKAGE || CarhosVisibility.isCarhos(pkg, carhosPkg)
     private var lastPkg = ""
+
+    private fun clearVehicle() {
+        auto = Detect(null, emptyList(), "none")
+        manualPlate = null
+        toks = emptyList()
+        screen = ""
+        phoneFor.clear()
+        pastSnippet.clear()
+        saveKey = null
+    }
+
+    private fun leave(pkg: String, keepVehicle: Boolean) {
+        carhosVisible = false
+        lastPkg = pkg
+        saveKey = null
+        overlay?.hide()
+        if (!keepVehicle) clearVehicle()
+    }
 
     private fun scan(pkg: String, texts: List<String>, selFlags: BooleanArray) {
         val ov = overlay ?: return
-        if (pkg in IGNORE) return
-        lastPkg = pkg
-        if (!isCarhos(pkg)) {
-            // 카호스가 아닌 화면: 글자를 읽지 않음. '모든 앱 위에 띄우기'면 창만 그대로
-            if (prefs.allApps && pkg != packageName) ov.show() else ov.hide()
-            return
+        val verified = if (pkg == CarhosVisibility.PACKAGE) pkg else carhosPkg
+        when (CarhosVisibility.transition(lastPkg, pkg, verified, packageName)) {
+            CarhosVisibility.Action.IGNORE -> return
+            CarhosVisibility.Action.HIDE -> { leave(pkg, keepVehicle = false); return }
+            CarhosVisibility.Action.CAMERA -> { leave(pkg, keepVehicle = true); return }
+            CarhosVisibility.Action.ENTER -> {
+                clearVehicle()
+                ov.collapse()
+            }
+            CarhosVisibility.Action.REFRESH -> Unit
         }
-        if (pkg == packageName) { ov.hide(); return }
+        carhosVisible = true
+        lastPkg = pkg
+        if (prefs.targetPkg != pkg) prefs.targetPkg = pkg
 
         val all = LinkedHashSet<String>()
         val sel = LinkedHashSet<String>()
         val seq = ArrayList<Tok>()
         val text = StringBuilder()
         texts.forEachIndexed { i, t -> take(t, selFlags.getOrElse(i) { false }, all, sel, seq, text) }
-        if (seq.isNotEmpty()) { toks = seq; screen = text.toString().replace(Regex("\\s+"), " ") }
-
-        if (all.isNotEmpty() && prefs.targetPkg != pkg) {
-            // 차번호가 처음 보인 앱(카호스)을 기억해 그 앱에서만 창을 띄움
-            if (prefs.targetPkg == null || prefs.allApps) prefs.targetPkg = pkg
-        }
-        val show = prefs.allApps || pkg == prefs.targetPkg || all.isNotEmpty()
-        if (!show) { ov.hide(); return }
-        ov.show()
-
-        if (System.currentTimeMillis() < lockUntil || Status.speaking) { render(); return }
-
+        // 이전 차량에 새 화면의 전화번호를 연결하지 않는다. 진행 중인 방송은 기존 큐에서 재생한다.
+        toks = seq
+        screen = text.toString().replace(Regex("\\s+"), " ")
         val next = when {
             sel.size == 1 -> Detect(sel.first(), if (all.size > 1) all.take(12) else emptyList(), "selected")
             all.size == 1 -> Detect(all.first(), emptyList(), "single")
             all.isEmpty() -> Detect(null, emptyList(), "none")
             else -> Detect(null, all.take(12), "many")
         }
-        if (next != auto) {
-            // 카호스에서 "다른 차량"을 새로 골랐을 때만 바뀜. 잠깐 안 보이는 정도로는 유지
-            if (next.plate != null && next.plate != heldPlate) {
-                heldPlate = next.plate
-                manualPlate = null
-            }
-            auto = next
-        }
+        if (next.plate != auto.plate || next.source != auto.source ||
+            manualPlate?.let { it !in next.candidates } == true) manualPlate = null
+        auto = next
         render()
+        ov.show()
     }
 
     private fun take(
@@ -206,11 +245,10 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
         val p = currentPlate
         val src = when {
             manualPlate != null -> "직접 고른 번호입니다."
-            auto.plate == null && heldPlate != null -> "마지막으로 선택한 차량을 유지하고 있습니다."
             auto.source == "selected" -> "선택된 차량에서 자동 인식"
             auto.source == "single" -> "화면에서 자동 인식"
             auto.source == "many" -> "차량이 여러 대 보입니다. 방송할 차량을 누르세요."
-            else -> "화면에서 차번호를 찾지 못했습니다."
+            else -> "카호스에서 차량을 선택하세요."
         }
         val ph = currentPhone
         overlay?.update(p, src, auto.candidates, manualPlate != null, ph)
@@ -258,6 +296,7 @@ class PlateService private constructor(base: Context) : ContextWrapper(base) {
             Status.post("차번호가 없습니다. 카호스에서 차량을 선택하세요.", false)
             return
         }
+        if (Status.speaking || System.currentTimeMillis() < lockUntil) return
         lockUntil = System.currentTimeMillis() + 3000
         if (prefs.forward && !Contact.isSelf(prefs.forwardHost)) Remote.send(this, kind, p)
         else {

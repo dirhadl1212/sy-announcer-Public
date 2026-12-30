@@ -46,6 +46,7 @@ class Announcer private constructor(private val ctx: Context) : TextToSpeech.OnI
 
     companion object {
         @Volatile private var inst: Announcer? = null
+        fun isPlaying() = inst?.let { it.playing || it.queue.isNotEmpty() } ?: false
         fun get(ctx: Context): Announcer =
             inst ?: synchronized(this) { inst ?: Announcer(ctx.applicationContext).also { inst = it } }
     }
@@ -122,14 +123,19 @@ class Announcer private constructor(private val ctx: Context) : TextToSpeech.OnI
         Status.post("방송을 멈췄습니다.", false)
     }
 
+    @Volatile private var playing = false
+
     private fun loop() {
         while (true) {
             val job = try { queue.take() } catch (_: InterruptedException) { continue }
             val g = gen
             try {
+                playing = true
                 play(job, g)
             } catch (e: Exception) {
                 Status.post("방송 중 오류가 났습니다: ${e.message}", false)
+            } finally {
+                playing = false
             }
         }
     }

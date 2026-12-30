@@ -47,6 +47,7 @@ object PhotoMms {
     private const val CH = "photo"
     private const val HELPER_MMS = "kr.sy.announcer.caller.MMS"
     @Volatile private var busy = false
+    fun isSending() = busy || (lastFallback != null && !finished)
 
     private fun mmsDir(ctx: Context) = File(ctx.cacheDir, "mms").apply { mkdirs() }
     private fun uriOf(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)

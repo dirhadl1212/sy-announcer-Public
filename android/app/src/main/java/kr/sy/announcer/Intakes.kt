@@ -11,6 +11,9 @@ import android.os.Handler
 import android.os.Looper
 
 /** 카호스 입고 자동 등록 요청 (실제 누르기는 '성열카 차번호 인식' 앱이 카호스 앱에서) */
+internal fun newIntakeCompleted(msg: String) =
+    msg.startsWith("✓ ") && msg.contains(" 카호스 입고 등록 완료")
+
 object Intakes {
     @Volatile private var lastMsgAt = 0L
     /** 마지막으로 보낸 입고 정보 (카메라 칸에 적혀 있던 그대로) — 멈추면 카메라에 되살림 */
@@ -54,6 +57,7 @@ object Intakes {
         val failed = msg.contains("멈춤") || msg.contains("오류")
         val end = msg.startsWith("✓") || failed
         if (msg.startsWith("✓")) lastTyped = null
+        if (newIntakeCompleted(msg)) PlateService.peek()?.onNewIntakeCompleted()
         val typed = lastTyped
         if (failed && typed != null) {
             // 찍어 둔 정보를 버리지 않음: 알림을 누르면 카메라가 그 정보 그대로 열려서 고쳐서 다시 누르면 됨

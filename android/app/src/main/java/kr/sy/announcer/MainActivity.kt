@@ -53,7 +53,8 @@ class MainActivity : Activity() {
     private lateinit var ipView: TextView
     private var showCode = false
     private lateinit var voiceView: TextView
-    private lateinit var appView: TextView
+    private lateinit var updateHint: TextView
+    private lateinit var updatePermission: Button
     private lateinit var logView: TextView
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -101,6 +102,25 @@ class MainActivity : Activity() {
             text = "성열카 매니저"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(small("버전 ${BuildConfig.VERSION_NAME}"))
+        col.addView(Switch(this).apply {
+            text = "자동 업데이트"; textSize = 16f
+            isChecked = prefs.autoUpdate
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.autoUpdate = enabled
+                updateStatus()
+                if (enabled) Updater.checkInBackground(applicationContext)
+            }
+        })
+        updateHint = small("")
+        col.addView(updateHint)
+        updatePermission = action("업데이트 설치 권한 설정") {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(this, "기기 설정에서 이 앱의 설치 권한을 확인해 주세요.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        col.addView(updatePermission, lp(top = 6f, h = 44f))
         col.addView(action("업데이트 확인") { Updater.check(this, silent = false) }, lp(top = 8f, h = 44f))
 
         section("준비 상태")
@@ -207,16 +227,7 @@ class MainActivity : Activity() {
         col.addView(small("유튜브·알림 같은 다른 소리는 태블릿에서 나오고 안내방송만 스피커로 나가게 하려면:\n설정 → 소리 및 진동 → 별도 앱 사운드 → 켜기 → 앱: '대기실 안내방송' 선택 → 오디오 기기: 블루투스 스피커 선택"))
 
         section("플로팅 창")
-        col.addView(Switch(this).apply {
-            text = "모든 앱 위에 항상 띄우기"; textSize = 15f; isChecked = prefs.allApps
-            setOnCheckedChangeListener { _, b -> prefs.allApps = b }
-        })
-        appView = small("")
-        col.addView(appView, lp(top = 6f))
-        col.addView(action("카호스 앱 다시 찾기") {
-            prefs.targetPkg = null
-            refresh()
-        }, lp(top = 6f, h = 48f))
+        col.addView(small("카호스를 열면 접힌 창이 나타나고 다른 앱으로 이동하면 사라집니다. 입고 등록이 완료되면 다시 접힙니다."))
 
         section("고객 전화·완료 문자")
         col.addView(small("카호스 화면에서 차번호와 함께 고객 전화번호를 찾아 플로팅 창에 보여 줍니다. 어느 기기에서 눌러도 전화와 문자는 사장님 휴대폰에서 나갑니다."))
@@ -347,6 +358,18 @@ class MainActivity : Activity() {
         btn.visibility = if (ok) View.INVISIBLE else View.VISIBLE
     }
 
+    private fun updateStatus() {
+        val enabled = prefs.autoUpdate
+        val allowed = UpdateInstall.allowed(this)
+        updatePermission.visibility = if (enabled && !allowed) View.VISIBLE else View.GONE
+        updateHint.text = when {
+            !enabled -> "자동 업데이트가 꺼져 있습니다. 아래에서 직접 확인할 수 있습니다."
+            !allowed -> "새 버전은 자동으로 받습니다. 설치하려면 이 앱의 설치 권한을 허용해 주세요."
+            Build.VERSION.SDK_INT < 31 -> "새 버전을 자동으로 받습니다. 알림에서 설치를 승인해 주세요."
+            else -> "화면이 꺼지고 입고·방송이 끝나면 설치를 시도합니다. 휴대폰에서 승인을 요청할 수 있습니다."
+        }
+    }
+
     private fun refresh() {
         if (!::accRow.isInitialized) return
         val readerIn = AccessKeeper.readerInstalled(this)
@@ -402,10 +425,7 @@ class MainActivity : Activity() {
         diagView.text = diagText(prefs.diagStatus)
         if (prefs.diagRecord) Diag.setRecording(this, true)
 
-        val t = prefs.targetPkg
-        appView.text = if (t == null) "아직 차번호가 보이는 앱을 찾지 못했습니다. 카호스 앱에서 차량을 열면 자동으로 찾습니다."
-        else "창을 띄우는 앱: ${appLabel(t)}"
-
+        updateStatus()
         AnnounceService.start(this)
     }
 

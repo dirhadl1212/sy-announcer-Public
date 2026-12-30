@@ -44,10 +44,10 @@ class Prefs(ctx: Context) {
             return n
         }
 
-    /** 모든 앱 위에 항상 띄우기 (끄면 차번호가 보였던 앱에서만) */
-    var allApps: Boolean
-        get() = sp.getBoolean("allApps", false)
-        set(v) = sp.edit().putBoolean("allApps", v).apply()
+    /** 기존 사용자는 별도 설정 없이 운영판의 업데이트 확인을 계속한다. */
+    var autoUpdate: Boolean
+        get() = sp.getBoolean("autoUpdate", true)
+        set(v) = sp.edit().putBoolean("autoUpdate", v).apply()
 
     /** 차번호가 감지된 앱 (카호스 앱) */
     var targetPkg: String?

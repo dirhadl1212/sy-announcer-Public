@@ -12,6 +12,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -22,7 +24,8 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     private val INK = Color.parseColor("#1D2733")
     private val SUB = Color.parseColor("#5B6773")
-    private val wm = svc.getSystemService(WindowManager::class.java)
+    private val BLUE = Color.parseColor("#1C58BB")
+    private val wm = requireNotNull(svc.getSystemService(WindowManager::class.java))
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, svc.resources.displayMetrics).toInt()
     private fun round(color: Int, r: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(r).toFloat(); if (stroke > 0) setStroke(dp(stroke.toFloat()), strokeColor)
@@ -40,7 +43,12 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         y = prefs.overlayY
     }
 
-    private val root = LinearLayout(svc).apply {
+    private val root = object : LinearLayout(svc) {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+            super.onConfigurationChanged(newConfig)
+            post { resize() }
+        }
+    }.apply {
         orientation = LinearLayout.VERTICAL
         background = round(Color.parseColor("#F6F7F4"), 12f, 1, Color.parseColor("#C9CFC8"))
         elevation = dp(10f).toFloat()
@@ -48,18 +56,28 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
     private val title = TextView(svc).apply {
         text = "성열카 매니저"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(typeface, Typeface.BOLD)
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        maxLines = 1
+        gravity = Gravity.CENTER_VERTICAL
+        setHorizontallyScrolling(false)
+        setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TypedValue.COMPLEX_UNIT_SP)
+        layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f)
     }
     private val minBtn = TextView(svc).apply {
         text = "–"; setTextColor(Color.parseColor("#CFD6DD")); textSize = 20f; gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(dp(40f), dp(36f))
+        setTypeface(typeface, Typeface.BOLD)
+        layoutParams = LinearLayout.LayoutParams(dp(44f), dp(48f))
     }
     private val header = LinearLayout(svc).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(14f), dp(4f), dp(4f), dp(4f))
-        background = round(INK, 0f)
-        addView(title); addView(minBtn)
+        setPadding(dp(12f), 0, 0, 0)
+        addView(ImageView(svc).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(25f), dp(25f)).apply { rightMargin = dp(8f) })
+        addView(title)
+        addView(minBtn)
     }
     private val plateView = TextView(svc).apply {
         gravity = Gravity.CENTER; setTextColor(INK); textSize = 30f; setTypeface(typeface, Typeface.BOLD)
@@ -127,11 +145,20 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     private val body = LinearLayout(svc).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14f), dp(14f), dp(14f), dp(12f))
-        layoutParams = LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT)
         addView(plateView); addView(srcView); addView(autoBtn); addView(chipScroll); addView(phoneRow)
         addView(doneBtn); addView(checkBtn); addView(photoRow); addView(missBtn); addView(stopBtn); addView(logView)
     }
 
+    private val scroll = object : ScrollView(svc) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val maxHeight = (svc.resources.displayMetrics.heightPixels - dp(136f)).coerceAtLeast(dp(48f))
+            val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) maxHeight
+                else minOf(maxHeight, View.MeasureSpec.getSize(heightMeasureSpec))
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+        }
+    }.apply { addView(body) }
+
+    private var permissionWarned = false
     private var attached = false
     private var visible = false
     private var shownPlate: String? = "\u0000"
@@ -147,8 +174,9 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
 
     init {
-        root.addView(header, LinearLayout.LayoutParams(dp(280f), LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(body)
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> constrain() }
         // 창은 처음 뜰 때 항상 최소화(제목줄만) — 펼치려면 제목줄/+ 누름
         prefs.overlayMin = true
         applyMin()
@@ -174,23 +202,63 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
         }
         stopBtn.setOnClickListener { Announcer.get(svc).stop() }
         autoBtn.setOnClickListener { svc.backToAuto() }
-        minBtn.setOnClickListener {
-            prefs.overlayMin = !prefs.overlayMin
-            applyMin()
-        }
+        minBtn.setOnClickListener { toggle() }
+        header.setOnClickListener { toggle() }
         bindDrag()
         Status.add(statusListener)
     }
 
+    fun collapse() {
+        if (!prefs.overlayMin) {
+            prefs.overlayMin = true
+            applyMin()
+        }
+    }
+
+    private fun toggle() {
+        prefs.overlayMin = !prefs.overlayMin
+        applyMin()
+    }
+
     private fun applyMin() {
-        body.visibility = if (prefs.overlayMin) View.GONE else View.VISIBLE
-        minBtn.text = if (prefs.overlayMin) "+" else "–"
+        val small = prefs.overlayMin
+        scroll.visibility = if (small) View.GONE else View.VISIBLE
+        if (small) scroll.scrollTo(0, 0)
+        minBtn.text = if (small) "+" else "–"
+        minBtn.contentDescription = if (small) "펼치기" else "접기"
+        minBtn.setTextColor(if (small) BLUE else Color.WHITE)
+        title.setTextColor(if (small) INK else Color.WHITE)
+        root.background = round(Color.WHITE, if (small) 25f else 14f, 1, BLUE)
+        root.setPadding(dp(1f), dp(1f), dp(1f), dp(1f))
+        header.setBackgroundColor(if (small) Color.WHITE else BLUE)
         updateTitle()
+        resize()
     }
 
     private fun updateTitle() {
         val p = currentPlate
-        title.text = if (prefs.overlayMin && p != null) "${Plates.pretty(p)}" else "성열카 매니저"
+        title.text = if (prefs.overlayMin && p != null) Plates.pretty(p) else "성열카 매니저"
+        header.contentDescription = "${title.text}, ${minBtn.contentDescription}"
+    }
+
+    private fun resize() {
+        val metrics = svc.resources.displayMetrics
+        params.width = minOf(dp(if (prefs.overlayMin) 192f else 302f), (metrics.widthPixels - dp(8f)).coerceAtLeast(1))
+        params.x = prefs.overlayX
+        params.y = prefs.overlayY
+        constrain(true)
+    }
+
+    private fun constrain(force: Boolean = false) {
+        val metrics = svc.resources.displayMetrics
+        val height = if (prefs.overlayMin) dp(50f) else maxOf(root.height, dp(50f))
+        val x = params.x.coerceIn(0, (metrics.widthPixels - params.width).coerceAtLeast(0))
+        val y = params.y.coerceIn(0, (metrics.heightPixels - height - dp(72f)).coerceAtLeast(0))
+        if (force || x != params.x || y != params.y) {
+            params.x = x
+            params.y = y
+            if (attached) try { wm.updateViewLayout(root, params) } catch (_: Exception) { detach() }
+        }
     }
 
     private fun bindDrag() {
@@ -204,13 +272,13 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
                     if (moved && attached) {
                         params.x = (px + dx).toInt().coerceAtLeast(0)
                         params.y = (py + dy).toInt().coerceAtLeast(0)
-                        wm.updateViewLayout(root, params)
+                        constrain(true)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) { prefs.overlayX = params.x; prefs.overlayY = params.y }
-                    else { prefs.overlayMin = !prefs.overlayMin; applyMin() }
+                    else header.performClick()
                     true
                 }
                 else -> false
@@ -219,9 +287,18 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
     }
 
     fun show() {
+        if (!android.provider.Settings.canDrawOverlays(svc)) {
+            if (attached) detach()
+            if (!permissionWarned) {
+                permissionWarned = true
+                runCatching { AccessKeeper.ensureOverlay(svc) }
+            }
+            return
+        }
+        permissionWarned = false
+        if (!visible) collapse()
         if (!attached) {
-            // '다른 앱 위에 표시' 허용이 있어야 띄울 수 있음
-            if (!android.provider.Settings.canDrawOverlays(svc)) { AccessKeeper.ensureOverlay(svc); return }
+            resize()
             try { wm.addView(root, params); attached = true } catch (_: Exception) { return }
         }
         if (!visible) { root.visibility = View.VISIBLE; visible = true }
@@ -233,6 +310,11 @@ class Overlay(private val svc: PlateService, private val prefs: Prefs) {
 
     fun remove() {
         Status.remove(statusListener)
+        detach()
+    }
+
+    private fun detach() {
+        hide()
         if (attached) try { wm.removeView(root) } catch (_: Exception) {}
         attached = false
     }
