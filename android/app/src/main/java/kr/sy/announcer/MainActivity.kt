@@ -21,6 +21,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
@@ -53,6 +54,10 @@ class MainActivity : Activity() {
     private lateinit var ipView: TextView
     private var showCode = false
     private lateinit var voiceView: TextView
+    private lateinit var settingsScroll: ScrollView
+    private lateinit var updateMessage: TextView
+    private lateinit var updateProgress: ProgressBar
+    private lateinit var updateAction: Button
     private lateinit var updateHint: TextView
     private lateinit var updatePermission: Button
     private lateinit var logView: TextView
@@ -61,19 +66,30 @@ class MainActivity : Activity() {
 
     private val statusListener: (String, Boolean) -> Unit = { msg, _ -> if (::logView.isInitialized) logView.text = msg }
 
+    private val updateObserver: (Updater.ViewState) -> Unit = { state ->
+        val percent = state.percent?.coerceIn(0, 100)
+        updateMessage.text = if (percent != null && '%' !in state.text) "${state.text}  $percent%" else state.text
+        updateProgress.visibility = if (percent == null) View.GONE else View.VISIBLE
+        if (percent != null) updateProgress.progress = percent
+        updateAction.text = state.button
+        updateAction.isEnabled = state.enabled
+        updateAction.alpha = if (state.enabled) 1f else 0.6f
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         window.statusBarColor = INK
         AnnounceService.start(this)
-        setContentView(build())
+        settingsScroll = build()
+        setContentView(settingsScroll)
         Status.add(statusListener)
-        Updater.check(this, silent = !intent.getBooleanExtra("update", false))
+        if (savedInstanceState != null) intent.removeExtra("update")
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("update", false)) Updater.check(this, silent = false)
+        setIntent(intent)
     }
 
     override fun onDestroy() {
@@ -83,15 +99,25 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 바로가기·알림·최근 앱 복귀는 모두 여기서 한 번만 확인한다.
+        val fromNotification = intent.getBooleanExtra("update", false)
+        intent.removeExtra("update")
+        if (fromNotification) settingsScroll.scrollTo(0, 0)
+        Updater.enter(this, fromNotification, updateObserver)
         AccessKeeper.trySelfEnable(this)
         Guard.reset() // 사장님이 앱을 직접 열면 차단 풀림 (내 기기가 실수로 막혔을 때)
         refresh()
     }
 
+    override fun onPause() {
+        Updater.leave(updateObserver)
+        super.onPause()
+    }
+
     // ───────── 화면 구성 ─────────
     private lateinit var col: LinearLayout
 
-    private fun build(): View {
+    private fun build(): ScrollView {
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20f), dp(16f), dp(20f), dp(32f))
@@ -102,15 +128,26 @@ class MainActivity : Activity() {
             text = "성열카 매니저"; textSize = 24f; setTextColor(INK); setTypeface(typeface, Typeface.BOLD)
         })
         col.addView(small("버전 ${BuildConfig.VERSION_NAME}"))
+        updateMessage = statusRow().apply { text = "새 버전 확인 중…" }
+        col.addView(updateMessage, lp(top = 10f))
+        updateProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+        }
+        col.addView(updateProgress, lp(top = 4f))
+        updateAction = action("업데이트 확인") { Updater.action(this) }.apply {
+            isEnabled = false
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        col.addView(updateAction, lp(top = 8f, h = 48f))
         col.addView(Switch(this).apply {
             text = "자동 업데이트"; textSize = 16f
             isChecked = prefs.autoUpdate
             setOnCheckedChangeListener { _, enabled ->
-                prefs.autoUpdate = enabled
+                Updater.setEnabled(this@MainActivity, enabled)
                 updateStatus()
-                if (enabled) Updater.checkInBackground(applicationContext)
             }
-        })
+        }, lp(top = 4f, h = 48f))
         updateHint = small("")
         col.addView(updateHint)
         updatePermission = action("업데이트 설치 권한 설정") {
@@ -121,7 +158,6 @@ class MainActivity : Activity() {
             }
         }
         col.addView(updatePermission, lp(top = 6f, h = 44f))
-        col.addView(action("업데이트 확인") { Updater.check(this, silent = false) }, lp(top = 8f, h = 44f))
 
         section("준비 상태")
         accRow = statusRow(); accBtn = action("켜기") { openAccessibility() }
@@ -363,10 +399,10 @@ class MainActivity : Activity() {
         val allowed = UpdateInstall.allowed(this)
         updatePermission.visibility = if (enabled && !allowed) View.VISIBLE else View.GONE
         updateHint.text = when {
-            !enabled -> "자동 업데이트가 꺼져 있습니다. 아래에서 직접 확인할 수 있습니다."
-            !allowed -> "새 버전은 자동으로 받습니다. 설치하려면 이 앱의 설치 권한을 허용해 주세요."
-            Build.VERSION.SDK_INT < 31 -> "새 버전을 자동으로 받습니다. 알림에서 설치를 승인해 주세요."
-            else -> "화면이 꺼지고 입고·방송이 끝나면 설치를 시도합니다. 휴대폰에서 승인을 요청할 수 있습니다."
+            !enabled -> "앱을 열 때마다 새 버전을 확인합니다. 다운로드는 위 버튼을 눌러 시작하세요."
+            !allowed -> "앱을 열면 새 버전을 자동으로 받습니다. 설치하려면 아래에서 권한을 허용해 주세요."
+            Build.VERSION.SDK_INT < 31 -> "앱을 열면 새 버전을 자동으로 받습니다. 설치할 때 기기에서 승인해 주세요."
+            else -> "앱을 열면 새 버전을 자동으로 받습니다. 화면이 꺼지고 작업이 끝나면 설치를 시도합니다. 기기에서 승인을 요청할 수 있습니다."
         }
     }
 
@@ -431,10 +467,6 @@ class MainActivity : Activity() {
 
     private fun diagText(last: String) =
         "휴대폰에 있는 기록: 안 올린 것 ${Diag.pending(this).size}개 · 올린 것 ${Diag.sentCount(this)}개" + if (last.isNotEmpty()) "\n$last" else ""
-
-    private fun appLabel(pkg: String): String = try {
-        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-    } catch (_: Exception) { pkg }
 
     private fun isAccessibilityOn(): Boolean = AccessKeeper.isOn(this)
 

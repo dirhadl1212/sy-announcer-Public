@@ -8,11 +8,13 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -25,7 +27,15 @@ class AnnounceService : Service() {
 
     companion object {
         private const val CH = "announce"
+        private const val STAGED = "kr.sy.announcer.UPDATE_STAGED"
+        private const val IDLE_DELAY = 100_000L
+        private const val RETRY_DELAY = 60_000L
         @Volatile var running = false
+
+        /** 화면이 꺼진 동안 다운로드가 끝나도 다음 잠금까지 기다리지 않는다. */
+        fun staged(ctx: Context) {
+            ctx.sendBroadcast(Intent(STAGED).setPackage(ctx.packageName))
+        }
 
         fun start(ctx: Context) {
             try {
@@ -49,12 +59,30 @@ class AnnounceService : Service() {
 
     private var server: HttpServer? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val updateTick = object : Runnable {
+    // 버전 조회나 다운로드는 하지 않고, 이미 받아 둔 본체만 유휴 시간에 설치한다.
+    private val installStaged = object : Runnable {
         override fun run() {
-            Updater.checkInBackground(this@AnnounceService)
-            handler.postDelayed(this, 60 * 1000L)
+            if (!running || getSystemService(PowerManager::class.java).isInteractive) return
+            if (Updater.tryStaged(this@AnnounceService)) handler.postDelayed(this, RETRY_DELAY)
         }
     }
+
+    private fun scheduleInstall() {
+        handler.removeCallbacks(installStaged)
+        if (running && !getSystemService(PowerManager::class.java).isInteractive) {
+            handler.postDelayed(installStaged, IDLE_DELAY)
+        }
+    }
+
+    private val idleReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> handler.removeCallbacks(installStaged)
+                Intent.ACTION_SCREEN_OFF, STAGED -> scheduleInstall()
+            }
+        }
+    }
+
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -94,7 +122,12 @@ class AnnounceService : Service() {
 
         server = HttpServer(this, Prefs.PORT).also { it.start() }
         running = true
-        handler.post(updateTick)
+        ContextCompat.registerReceiver(this, idleReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(STAGED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        scheduleInstall()
         Contact.startPolling(this)
     }
 
@@ -102,7 +135,8 @@ class AnnounceService : Service() {
 
     override fun onDestroy() {
         running = false
-        handler.removeCallbacks(updateTick)
+        unregisterReceiver(idleReceiver)
+        handler.removeCallbacks(installStaged)
         server?.stop()
         try { wifiLock?.release() } catch (_: Exception) {}
         try { wakeLock?.release() } catch (_: Exception) {}

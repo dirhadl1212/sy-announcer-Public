@@ -95,13 +95,13 @@ object UpdateInstall {
     }
 
     /** 앱 내 승인 버튼에서도 알림과 동일한 시스템 화면을 연다. 프로세스 재시작도 지원한다. */
-    fun confirm(activity: Activity): Boolean {
+    fun confirm(activity: Activity, expectedCode: Int): Boolean {
         return try {
             val p = prefs(activity)
             val id = p.getInt("id", -1)
             val component = ComponentName.unflattenFromString(p.getString("component", null) ?: return false)
                 ?: return false
-            if (id < 0 || p.getInt("code", 0) <= BuildConfig.VERSION_CODE ||
+            if (id < 0 || p.getInt("code", 0) != expectedCode || expectedCode <= BuildConfig.VERSION_CODE ||
                 Updates.busy(activity, false)) return false
             val info = activity.packageManager.packageInstaller.getSessionInfo(id) ?: return false
             if (info.installerPackageName != activity.packageName || info.appPackageName != activity.packageName) return false

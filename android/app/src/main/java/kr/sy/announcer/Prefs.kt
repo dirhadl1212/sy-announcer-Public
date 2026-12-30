@@ -135,10 +135,6 @@ class Prefs(ctx: Context) {
         get() = sp.getString("diagSt", "") ?: ""
         set(v) = sp.edit().putString("diagSt", v).apply()
 
-    var lastUpdateCheck: Long
-        get() = sp.getLong("luc", 0L)
-        set(v) = sp.edit().putLong("luc", v).apply()
-
     var updateStatus: String
         get() = sp.getString("ust", "") ?: ""
         set(v) = sp.edit().putString("ust", v).apply()

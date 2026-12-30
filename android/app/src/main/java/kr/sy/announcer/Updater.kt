@@ -1,7 +1,6 @@
 package kr.sy.announcer
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,13 +12,11 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.PackageInfo
 import android.os.Build
-import android.os.SystemClock
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -55,12 +52,14 @@ object Updater {
 
     private fun latest(): Release? {
         val c = URL(API).openConnection() as HttpURLConnection
+        c.useCaches = false
+        c.setRequestProperty("Cache-Control", "no-cache")
         c.instanceFollowRedirects = false
         c.connectTimeout = 8000; c.readTimeout = 8000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         try {
             if (c.responseCode != 200) return null
-            val o = JSONObject(c.inputStream.bufferedReader().readText())
+            val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             if (o.optBoolean("draft") || o.optBoolean("prerelease")) return null
             val tag = o.optString("tag_name")
             if (!tag.matches(Regex("[vV]?[0-9]+"))) return null
@@ -72,7 +71,7 @@ object Updater {
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 val name = a.optString("name")
-                if (a.optString("browser_download_url") != "https://github.com/$REPO/releases/download/$tag/$name") continue
+                if (a.optString("state") != "uploaded" || a.optString("browser_download_url") != "https://github.com/$REPO/releases/download/$tag/$name") continue
                 when (name) {
                     "sy-announcer.apk" -> {
                         main = a.getString("browser_download_url")
@@ -80,7 +79,12 @@ object Updater {
                     }
                     "sy-caller.apk" -> caller = a.getString("browser_download_url")
                     // PC만 바뀐 릴리스는 앱 버전이 그대로 → 쓸데없는 업데이트 안 함
-                    "android-code.txt" -> readText(a.getString("browser_download_url"))?.trim()?.toLongOrNull()?.let { code = it } ?: return null
+                    "android-code.txt" -> {
+                        // 일반 배포는 태그와 같은 번호다. 일치하면 추가 요청을 생략한다.
+                        code = ReleaseChecks.androidCode(code, a.optString("digest")) {
+                            readText(a.getString("browser_download_url"))
+                        } ?: return null
+                    }
                 }
             }
             if (code !in 1L..Int.MAX_VALUE.toLong()) return null
@@ -107,9 +111,6 @@ object Updater {
         } finally { c.disconnect() }
     } catch (_: Exception) { null }
 
-    private val running = AtomicBoolean()
-    private val started = SystemClock.elapsedRealtime()
-    private const val PERIOD = 600_000L
     private fun state(ctx: Context) = ctx.getSharedPreferences("auto-install", Context.MODE_PRIVATE)
     private fun folder(ctx: Context) = File(ctx.cacheDir, "manager-updates").apply { mkdirs() }
 
@@ -129,18 +130,6 @@ object Updater {
         !expected.isNullOrEmpty() && certs(archived) == expected
     }.getOrDefault(false)
 
-    private fun staged(ctx: Context, r: Release, progress: ((Int) -> Unit)?): File? {
-        val dir = folder(ctx)
-        val target = File(dir, "manager-${r.code}.apk")
-        dir.listFiles()?.filter { it != target }?.forEach { it.delete() }
-        if (valid(ctx, target, r)) return target
-        target.delete()
-        val temp = download(ctx, r.apkUrl, "pending.apk", progress, dir) ?: return null
-        if (valid(ctx, temp, r) && temp.renameTo(target)) return target
-        temp.delete()
-        return null
-    }
-
     /** 설치 관리자의 승인 대기·취소를 기억해 같은 설치를 자동으로 반복하지 않는다. */
     fun installResult(ctx: Context, code: Int, status: Int) {
         val p = state(ctx)
@@ -151,17 +140,34 @@ object Updater {
         if (pending || status == PackageInstaller.STATUS_SUCCESS) {
             ctx.getSystemService(NotificationManager::class.java).cancel(2)
         }
-        if (status == PackageInstaller.STATUS_SUCCESS) File(folder(ctx), "manager-$code.apk").delete()
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            File(folder(ctx), "manager-$code.apk").delete()
+            if (savedPrefs(ctx).getLong("code", 0) == code.toLong()) forget(ctx)
+            manualCode = 0
+            if (!entry.active && current.release?.code == code.toLong())
+                render(ctx, Result(current.release, Action.CHECK, "버전 $code 설치가 완료됐습니다."))
+            return
+        }
+        // 사용자가 방금 '지금 설치'를 누른 경우에만 전면에서 시스템 승인을 한 번 연다.
+        val manual = manualCode == code
+        manualCode = 0
+        val a = foreground
+        if (!entry.active && current.release?.code == code.toLong()) {
+            render(ctx, current.copy(action = Action.INSTALL, text = if (pending) "설치 승인 대기 중"
+                else "설치를 마치지 못했습니다. 다시 시도할 수 있습니다."))
+        }
+        if (pending && manual && a != null && !a.isFinishing && !a.isDestroyed && !Updates.busy(a, false))
+            UpdateInstall.confirm(a, code)
     }
 
     private fun submit(ctx: Context, r: Release, file: File, automatic: Boolean): Boolean {
         val p = state(ctx)
         val code = r.code.toInt()
         if (automatic && (!Prefs(ctx).autoUpdate || Build.VERSION.SDK_INT < 31 ||
-            !UpdateInstall.allowed(ctx) || SystemClock.elapsedRealtime() - started < 90_000L)) return false
+            !UpdateInstall.allowed(ctx))) return false
         if (p.getInt("code", -1) == code) {
             if (automatic && (p.getBoolean("approval", false) || p.getBoolean("manualOnly", false))) return false
-            if (System.currentTimeMillis() - p.getLong("requested", 0L) in 0L until 120_000L) return true
+            if (waiting(ctx, code)) return true
         }
         if (Updates.busy(ctx, automatic)) return false
         p.edit().clear().putInt("code", code).putLong("requested", System.currentTimeMillis()).commit()
@@ -170,46 +176,269 @@ object Updater {
         return ok
     }
 
-    /** 서비스의 1분 타이머에서 10분 간격으로 확인한다. 화면 사용 중에는 다운로드만 한다. */
-    @Synchronized fun checkInBackground(ctx: Context) {
-        val prefs = Prefs(ctx)
-        val now = System.currentTimeMillis()
-        if (!prefs.autoUpdate || now - prefs.lastUpdateCheck in 0L until PERIOD || !running.compareAndSet(false, true)) return
-        prefs.lastUpdateCheck = now
-        val app = ctx.applicationContext
-        io.execute {
-            try { autoUpdate(app) } catch (_: Exception) { /* 다음 주기에 재시도 */ }
-            finally { running.set(false) }
+    data class ViewState(val text: String, val button: String, val enabled: Boolean, val percent: Int? = null)
+
+    private enum class Action { CHECK, DOWNLOAD, INSTALL, CONFIRM, CALLER }
+    private data class Result(val release: Release?, val action: Action, val text: String)
+    private val entry = UpdateEntry()
+    private var current = Result(null, Action.CHECK, "새 버전 확인 중…")
+    private var shown = ViewState("새 버전 확인 중…", "확인 중", false)
+    private var observer: ((ViewState) -> Unit)? = null
+    private var foreground: Activity? = null
+    private var manualCode = 0
+    private val idleRunning = AtomicBoolean(false)
+
+    private fun show(view: ViewState) {
+        shown = view
+        observer?.invoke(view)
+    }
+
+    private fun render(ctx: Context, result: Result) {
+        current = result
+        val r = result.release
+        val p = state(ctx)
+        if (result.action == Action.INSTALL && r != null && p.getInt("code", -1).toLong() == r.code) {
+            if (p.getBoolean("approval", false)) {
+                current = result.copy(action = Action.CONFIRM)
+                show(ViewState("버전 ${r.code} 설치 승인이 필요합니다.", "설치 승인", true))
+                return
+            }
+            if (waiting(ctx, r.code.toInt())) {
+                show(ViewState("버전 ${r.code} 설치 요청을 처리하고 있습니다.", "상태 확인", true))
+                current = result.copy(action = Action.CHECK)
+                return
+            }
+        }
+        val label = when (result.action) {
+            Action.CHECK -> if (r == null) "다시 확인" else "업데이트 확인"
+            Action.DOWNLOAD -> "지금 다운로드"
+            Action.INSTALL -> if (UpdateInstall.allowed(ctx)) "지금 설치" else "설치 권한 설정"
+            Action.CONFIRM -> "설치 승인"
+            Action.CALLER -> "연락 도우미 업데이트"
+        }
+        show(ViewState(result.text, label, true))
+    }
+
+    /** 첫 실행과 다른 앱에서 복귀하는 경우 모두 즉시 조회한다. */
+    fun enter(activity: Activity, fromNotification: Boolean, observer: (ViewState) -> Unit) {
+        foreground = activity
+        this.observer = observer
+        if (entry.active) observer(shown)
+        else checkNow(activity.applicationContext, fromNotification = fromNotification)
+    }
+
+    fun leave(observer: (ViewState) -> Unit) {
+        if (this.observer === observer) {
+            this.observer = null
+            foreground = null
+            manualCode = 0
         }
     }
 
-    private fun autoUpdate(ctx: Context) {
-        val r = latest() ?: return
-        if (!Prefs(ctx).autoUpdate) return
-        // 별도 앱은 기존처럼 시스템 설치 화면을 여는 알림만 제공한다.
+    fun setEnabled(activity: Activity, enabled: Boolean) {
+        Prefs(activity).autoUpdate = enabled
+        if (enabled && !entry.active) checkNow(activity.applicationContext)
+    }
+
+    fun action(activity: Activity) {
+        if (entry.active || foreground !== activity) return
+        val ctx = activity.applicationContext
+        val r = current.release
+        when (current.action) {
+            Action.CHECK -> checkNow(ctx)
+            Action.DOWNLOAD -> checkNow(ctx, requested = r)
+            Action.CONFIRM, Action.INSTALL -> {
+                if (r == null) { checkNow(ctx); return }
+                if (Updates.busy(ctx, false)) {
+                    Toast.makeText(activity, "진행 중인 입고·방송·사진 문자 작업을 마친 뒤 다시 눌러 주세요.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                if (!UpdateInstall.allowed(ctx)) {
+                    runCatching {
+                        activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${activity.packageName}")))
+                    }.onFailure { Toast.makeText(activity, "기기 설정에서 앱 설치 권한을 확인하세요.", Toast.LENGTH_LONG).show() }
+                    return
+                }
+                if (current.action == Action.CONFIRM) {
+                    if (UpdateInstall.confirm(activity, r.code.toInt())) return
+                    state(ctx).edit().putBoolean("approval", false).apply()
+                }
+                installNow(ctx, r)
+            }
+            Action.CALLER -> {
+                val link = r?.callerUrl ?: return
+                if (!entry.begin()) return
+                show(ViewState("연락 도우미 다운로드 중…", "다운로드 중", false))
+                io.execute {
+                    val file = runCatching { download(ctx, link, "sy-caller-${r.code}.apk", null) }.getOrNull()
+                    main.post {
+                        entry.finish()
+                        render(ctx, current.copy(text = if (file == null) "연락 도우미를 받지 못했습니다." else "연락 도우미 다운로드 완료"))
+                        if (file != null) install(foreground ?: ctx, file, Contact.HELPER_PKG)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkNow(ctx: Context, requested: Release? = null, fromNotification: Boolean = false) {
+        if (!entry.begin()) return
+        show(ViewState(if (requested != null) "다운로드 준비 중…" else if (fromNotification)
+            "알림의 업데이트 확인 중…" else "새 버전 확인 중…", "확인 중", false))
+        io.execute {
+            val result = runCatching { checkRelease(ctx, requested) }.getOrElse {
+                Result(null, Action.CHECK, "업데이트 확인에 실패했습니다. 연결 상태를 확인해 주세요.")
+            }
+            main.post {
+                entry.finish()
+                render(ctx, result)
+            }
+            // 본체 결과부터 전달한 후 별도 앱은 기존처럼 설치 알림만 제공한다.
+            if (result.release != null && Prefs(ctx).autoUpdate && requested == null) {
+                runCatching { companions(ctx, result.release) }
+            }
+        }
+    }
+
+    private fun checkRelease(ctx: Context, requested: Release?): Result {
+        val r = requested ?: runCatching { latest() }.getOrNull()
+        if (r == null) {
+            val saved = saved(ctx)
+            return if (saved != null && valid(ctx, local(ctx, saved), saved))
+                Result(saved, Action.INSTALL, "최신 버전 확인 실패 · 이전에 받은 ${saved.code} 버전을 설치할 수 있습니다.")
+            else Result(null, Action.CHECK, "새 버전을 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.")
+        }
+        val installed = currentCode(ctx)
+        val file = local(ctx, r)
+        val verified = r.code > installed && valid(ctx, file, r)
+        when (UpdateEntry.decide(installed, r.code, verified, Prefs(ctx).autoUpdate, requested != null)) {
+            UpdateEntry.Next.CURRENT -> {
+                forget(ctx)
+                folder(ctx).listFiles()?.forEach { it.delete() }
+                if (r.callerUrl != null && helperCode(ctx)?.let { it < Contact.HELPER_VERSION } == true)
+                    return Result(r, Action.CALLER, "본체는 최신 버전입니다. 연락 도우미 업데이트가 있습니다.")
+                return Result(r, Action.CHECK, "최신 버전을 사용 중입니다.")
+            }
+            UpdateEntry.Next.OFFER -> return Result(r, Action.DOWNLOAD, "버전 ${r.code} 다운로드 가능")
+            UpdateEntry.Next.FETCH -> {
+                var last = -1
+                val progress: (Int) -> Unit = { pct ->
+                    if (pct != last) {
+                        last = pct
+                        main.post { show(ViewState("버전 ${r.code} 다운로드 중", "다운로드 중", false, pct)) }
+                    }
+                }
+                progress(0)
+                val temp = download(ctx, r.apkUrl, "pending.apk", progress, folder(ctx))
+                    ?: return Result(r, Action.DOWNLOAD, "다운로드에 실패했습니다. 다시 시도해 주세요.")
+                main.post { show(ViewState("다운로드 파일과 서명을 확인하고 있습니다.", "검증 중", false)) }
+                if (!valid(ctx, temp, r) || !temp.renameTo(file)) {
+                    temp.delete()
+                    return Result(null, Action.CHECK, "업데이트 파일을 확인하지 못해 설치를 중단했습니다.")
+                }
+            }
+            UpdateEntry.Next.READY -> Unit
+        }
+        savedPrefs(ctx).edit().putLong("code", r.code).putString("digest", r.digest).apply()
+        folder(ctx).listFiles()?.filter { it != file }?.forEach { it.delete() }
+        if (Prefs(ctx).autoUpdate) runCatching { AnnounceService.staged(ctx) }
+        if (state(ctx).getLong("notified", 0L) != r.code && !pendingOrDeclined(ctx, r.code.toInt())) {
+            runCatching {
+                if (ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                    notifyManual(ctx, r)
+                    state(ctx).edit().putLong("notified", r.code).apply()
+                }
+            }
+        }
+        return Result(r, Action.INSTALL, "버전 ${r.code} 다운로드 완료 · 설치할 수 있습니다.")
+    }
+
+    private fun installNow(ctx: Context, r: Release) {
+        if (!entry.begin()) return
+        manualCode = r.code.toInt()
+        show(ViewState("설치 파일 확인 중…", "설치 준비 중", false))
+        io.execute {
+            val f = local(ctx, r)
+            val valid = valid(ctx, f, r)
+            val ok = valid && runCatching { submit(ctx, r, f, false) }.getOrDefault(false)
+            main.post {
+                entry.finish()
+                if (!ok) manualCode = 0
+                render(ctx, when {
+                    !valid -> Result(null, Action.CHECK, "파일을 다시 받아야 합니다.")
+                    !ok -> Result(r, Action.INSTALL, "설치를 시작하지 못했습니다. 잠시 후 다시 눌러 주세요.")
+                    else -> Result(r, Action.INSTALL, "버전 ${r.code} 설치 요청을 보냈습니다.")
+                })
+            }
+        }
+    }
+
+    private fun savedPrefs(ctx: Context) = ctx.getSharedPreferences("manager-staged", Context.MODE_PRIVATE)
+    private fun local(ctx: Context, r: Release) = File(folder(ctx), "manager-${r.code}.apk")
+    private fun forget(ctx: Context) {
+        savedPrefs(ctx).edit().clear().apply()
+        ctx.getSystemService(NotificationManager::class.java).cancel(2)
+    }
+    private fun saved(ctx: Context): Release? {
+        val p = savedPrefs(ctx)
+        val code = p.getLong("code", 0L)
+        if (code <= BuildConfig.VERSION_CODE || code > Int.MAX_VALUE) return null
+        val digest = ReleaseChecks.digestFromApi("sha256:" + p.getString("digest", "")) ?: return null
+        // 로컬 전용 정보로는 다운로드 주소를 만들지 않는다.
+        return Release(code, code.toString(), "", "", null, digest)
+    }
+
+    private fun pendingOrDeclined(ctx: Context, code: Int): Boolean {
+        val p = state(ctx)
+        return p.getInt("code", -1) == code &&
+            (p.getBoolean("approval", false) || p.getBoolean("manualOnly", false))
+    }
+
+    private fun waiting(ctx: Context, code: Int): Boolean {
+        val p = state(ctx)
+        return p.getInt("code", -1) == code &&
+            System.currentTimeMillis() - p.getLong("requested", 0L) in 0L until 120_000L
+    }
+
+    /** 화면이 꺼진 뒤에만 호출한다. 서버 요청 없이, 이전에 받은 파일을 다시 검증한다. */
+    fun tryStaged(ctx: Context): Boolean {
+        val app = ctx.applicationContext
+        val r = saved(app) ?: return false
+        val code = r.code.toInt()
+        if (!Prefs(app).autoUpdate || Build.VERSION.SDK_INT < 31 || !UpdateInstall.allowed(app) ||
+            pendingOrDeclined(app, code)) return false
+        if (entry.active || waiting(app, code) || Updates.busy(app, true) ||
+            !idleRunning.compareAndSet(false, true)) return true
+        io.execute {
+            try {
+                if (saved(app) != r) return@execute
+                val f = local(app, r)
+                if (!valid(app, f, r)) { forget(app); return@execute }
+                if (!submit(app, r, f, true) && !Updates.busy(app, true))
+                    state(app).edit().putInt("code", code).putBoolean("manualOnly", true).apply()
+            } catch (_: Exception) {
+                // 다음 앱 진입에서 사용자가 설치할 수 있도록 보관한다.
+                state(app).edit().putInt("code", code).putBoolean("manualOnly", true).apply()
+            } finally { idleRunning.set(false) }
+        }
+        return true
+    }
+
+    private var companionsFor = 0L
+    private fun companions(ctx: Context, r: Release) {
+        if (companionsFor == r.code) return
         val helper = helperCode(ctx)
         if (helper != null && helper < Contact.HELPER_VERSION && r.callerUrl != null) {
-            download(ctx, r.callerUrl, "sy-caller-${r.code}.apk", null)?.let { install(ctx, it, Contact.HELPER_PKG) }
+            val apk = download(ctx, r.callerUrl, "sy-caller-${r.code}.apk", null) ?: return
+            install(ctx, apk, Contact.HELPER_PKG)
         }
         val reader = AccessKeeper.readerCode(ctx)
         if (reader != null && reader < AccessKeeper.READER_VERSION) {
-            download(ctx, AccessKeeper.READER_URL, "sy-reader-${AccessKeeper.READER_VERSION}.apk", null)
-                ?.let { install(ctx, it, AccessKeeper.READER_PKG) }
+            val apk = download(ctx, AccessKeeper.READER_URL, "sy-reader-${AccessKeeper.READER_VERSION}.apk", null) ?: return
+            install(ctx, apk, AccessKeeper.READER_PKG)
         }
-        if (r.code <= currentCode(ctx)) {
-            folder(ctx).listFiles()?.forEach { it.delete() }
-            return
-        }
-        val apk = staged(ctx, r, null) ?: return
-        if (!Prefs(ctx).autoUpdate) return
-        val p = state(ctx)
-        if (p.getInt("code", -1) == r.code.toInt() &&
-            (p.getBoolean("approval", false) || p.getBoolean("manualOnly", false))) return
-        if (!submit(ctx, r, apk, true) && p.getLong("notified", 0L) != r.code) {
-            notifyManual(ctx, r)
-            if (ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
-                p.edit().putLong("notified", r.code).apply()
-        }
+        companionsFor = r.code
     }
 
     /** '성열카 차번호 인식' 새 버전 받아서 설치 화면 띄우기 (설정 화면 '업데이트' 버튼) */
@@ -236,82 +465,9 @@ object Updater {
         nm.notify(2, Notification.Builder(ctx, CH)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOnlyAlertOnce(true)
-            .setContentTitle("성열카 매니저 새 버전 (${r.name})")
-            .setContentText("눌러서 업데이트하세요")
+            .setContentTitle("성열카 매니저 ${r.code} 다운로드 완료")
+            .setContentText("앱에서 지금 설치할 수 있습니다.")
             .setContentIntent(open).setAutoCancel(true).build())
-    }
-
-    /** 설정 화면을 열 때 / '업데이트 확인' 버튼 */
-    fun check(a: Activity, silent: Boolean) {
-        if (silent) { checkInBackground(a); return }
-        if (state(a).getBoolean("approval", false)) {
-            if (Updates.busy(a, false)) {
-                Toast.makeText(a, "입고·방송을 마친 뒤 다시 눌러 주세요.", Toast.LENGTH_LONG).show()
-                return
-            }
-            if (UpdateInstall.confirm(a)) return
-            state(a).edit().putBoolean("approval", false).apply()
-        }
-        io.execute {
-            val r = try { latest() } catch (_: Exception) { null }
-            val helperOld = r != null && (helperCode(a)?.let { it < Contact.HELPER_VERSION } == true)
-            main.post {
-                if (a.isFinishing || a.isDestroyed) return@post
-                if (r != null && (r.code > currentCode(a) || helperOld)) offer(a, r)
-                else if (!silent) Toast.makeText(
-                    a, if (r == null) "업데이트를 확인하지 못했습니다 (인터넷 확인)" else "지금이 최신 버전입니다", Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
-
-    private fun offer(a: Activity, r: Release) {
-        AlertDialog.Builder(a)
-            .setTitle("새 버전이 있습니다")
-            .setMessage("${r.name}\n\n${r.notes.take(400)}\n\n지금 업데이트할까요? 설정은 그대로 유지됩니다.")
-            .setPositiveButton("업데이트") { _, _ -> manual(a, r) }
-            .setNegativeButton("나중에", null)
-            .show()
-    }
-
-    private fun manual(a: Activity, r: Release) {
-        if (!UpdateInstall.allowed(a)) {
-            AlertDialog.Builder(a)
-                .setMessage("처음 한 번만, 이 앱이 업데이트를 설치할 수 있게 허용해 주세요.\n다음 화면에서 '이 출처 허용'을 켜고 돌아와 업데이트를 다시 누르세요.")
-                .setPositiveButton("허용하러 가기") { _, _ ->
-                    runCatching {
-                        a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
-                    }.onFailure { Toast.makeText(a, "기기 설정에서 앱 설치 권한을 확인하세요.", Toast.LENGTH_LONG).show() }
-                }
-                .setNegativeButton("취소", null).show()
-            return
-        }
-        if (!running.compareAndSet(false, true)) {
-            Toast.makeText(a, "이미 업데이트를 확인하고 있습니다.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; setPadding(48, 24, 48, 24)
-        }
-        val dlg = AlertDialog.Builder(a).setTitle("업데이트 확인 중…").setView(bar).setCancelable(false).show()
-        io.execute {
-            val ok = runCatching {
-                val helper = helperCode(a)
-                if (helper != null && helper < Contact.HELPER_VERSION && r.callerUrl != null) {
-                    download(a, r.callerUrl, "sy-caller-${r.code}.apk", { p -> main.post { bar.progress = p / 2 } })
-                        ?.let { install(a, it, Contact.HELPER_PKG) }
-                }
-                if (r.code <= currentCode(a)) return@runCatching true
-                val f = staged(a, r) { p -> main.post { bar.progress = p } } ?: return@runCatching false
-                submit(a, r, f, false)
-            }.getOrDefault(false)
-            running.set(false)
-            main.post {
-                if (a.isFinishing || a.isDestroyed) return@post
-                dlg.dismiss()
-                if (!ok) Toast.makeText(a, "작업이 끝난 뒤 연결 상태와 설치 권한을 확인하고 다시 시도하세요.", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     private fun download(ctx: Context, url: String, name: String, progress: ((Int) -> Unit)?,
@@ -376,6 +532,16 @@ internal object ReleaseChecks {
     fun digestFromApi(value: String): String? =
         if (value.matches(Regex("sha256:[0-9a-f]{64}"))) value.substringAfter(':') else null
 
+    fun androidCode(tag: Long, rawDigest: String, fetch: () -> String?): Long? {
+        val digest = digestFromApi(rawDigest) ?: return null
+        fun sha(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        if (sha("$tag\n") == digest) return tag
+        val data = fetch() ?: return null
+        if (sha(data) != digest) return null
+        return data.trim().toLongOrNull()?.takeIf { it in 1L..tag }
+    }
+
     fun matches(file: File, expected: String): Boolean {
         val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -387,5 +553,30 @@ internal object ReleaseChecks {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected
+    }
+}
+
+/** 이 상태는 전면 화면에서만 바꾼다. 진행 중인 작업만 공유하고 완료 시각으로 조회를 막지 않는다. */
+internal class UpdateEntry {
+    enum class Next { CURRENT, OFFER, FETCH, READY }
+    var active = false
+        private set
+
+    fun begin(): Boolean {
+        if (active) return false
+        active = true
+        return true
+    }
+
+    fun finish() { active = false }
+
+    companion object {
+        fun decide(installed: Long, published: Long, verified: Boolean,
+                   automatic: Boolean, requested: Boolean) = when {
+            published <= installed -> Next.CURRENT
+            verified -> Next.READY
+            automatic || requested -> Next.FETCH
+            else -> Next.OFFER
+        }
     }
 }
